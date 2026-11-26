@@ -33,7 +33,7 @@ struct MenuBarView: View {
             Divider()
 
             // Display Set
-            Text("Display Set")
+            Text("显示场景")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)

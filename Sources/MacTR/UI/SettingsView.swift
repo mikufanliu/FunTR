@@ -77,7 +77,7 @@ struct SettingsView: View {
     private var displaySettings: some View {
         Form {
             Section("Display Set") {
-                Picker("Active Set", selection: $state.currentSet) {
+                Picker("显示场景", selection: $state.currentSet) {
                     ForEach(DisplaySet.allCases) { set in
                         Text(set.rawValue).tag(set)
                     }

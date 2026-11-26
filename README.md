@@ -34,6 +34,28 @@
 
 ## 亮点
 
+### Agent Engine · 机械工作台
+
+菜单栏可在原仪表盘与全屏机械场景间切换，也可以用下面的命令预览：
+
+菜单栏原生菜单或 Settings → Display → 显示场景可选择：**System Monitor、旧压力核心、机械大转盘、废土滚筒**。选择会保存；切换 Agent 视图共用能量、去重记录及演出进度，不重新计数。旧版 `Agent Engine · 机械工作台` 配置与 `--agent-stage` 保持兼容，指向机械大转盘。
+
+```bash
+.build/release/FunTR --agent-view reels              # 废土滚筒，真实事件 + USB
+.build/release/FunTR --agent-view pressure           # 旧压力核心
+.build/release/FunTR --agent-view wheel              # 机械大转盘
+.build/release/FunTR --agent-view system             # 系统监控
+.build/release/FunTR --agent-view reels --preview    # 真实事件，本机预览，不占 USB
+.build/release/FunTR --agent-demo --preview          # 显著标记 DEMO 的模拟事件
+.build/release/FunTR --agent-demo --agent-view reels --gif /tmp/reels.gif --frames 720 --fps 15 --scale 1 --keyframes /tmp/existing-directory
+```
+
+每 20 个新观察到的去重工具调用充满一轮能量，16 格进入临界；满值预兆 1 秒，喷发 2.4 秒，再回落 1.4 秒。废土滚筒经皮带驱动、三个滚筒逐个制动后联锁开阀，释放金色细喷流。停位冻结本轮最后观察到的三个工具类别 READ/EDIT/RUN/SEARCH，未知类别显示 TOOL；喷发期间的新调用不会改变当前停位。符号表示观察过的类别，轮盘转到的词不证明该命令正在执行。
+
+约每 2 秒增量读取本地工具 ID/名称；每个会话最多扫描新追加的 256 KiB、保留近期 128 个调用。首次连接、重连基线与日志截断不回放历史；相同 ID、结果更新、状态切换不充能。喷发／回落时最多保留 40 个调用的类别供后续两轮使用，超过窗口的短调用或超大突发可能漏掉，因此只称“能量”，不是完整调用统计。三个 Agent 视图不显示私人对话、命令、路径或输出；原 System Monitor 的控制塔功能保持不变。
+
+真实模式不注入模拟事件。DEMO 每 16 秒一轮，使用明确模拟调用和不同类别序列；GIF 时长按最终每帧 delay 累计，不代表真实任务耗时。复用 CoreGraphics → JPEG → USB，Agent 场景常驻目标 15fps；减少动态时停转、取消飞散和震动，保留压力及停位。屏保、旋转、亮度及系统监控仍走原通路；同一时刻只允许一个进程占用 USB。
+
 ### 🤖 AI Agents 控制塔
 
 读取**本地**的 Claude Code 和 Codex 会话记录(只读、不联网):

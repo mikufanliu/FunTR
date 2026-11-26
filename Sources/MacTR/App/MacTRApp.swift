@@ -89,6 +89,11 @@ struct MacTREntry {
             return
         }
 
+        if CommandLine.arguments.contains("--agent-view"), DisplaySet.commandSelection(CommandLine.arguments) == nil {
+            print("[ERROR] --agent-view system|pressure|wheel|reels")
+            return
+        }
+
         // Benchmark mode: measure achievable frame rate on the real LCD.
         if CommandLine.arguments.contains("--benchmark") {
             runBenchmark()
@@ -121,7 +126,11 @@ struct MacTREntry {
 
             // Prime metrics collection (required for real data render)
             renderer.startMetrics()
-            Thread.sleep(forTimeInterval: 0.5)
+            guard renderer.waitForFirstFrame() != nil else {
+                renderer.stopMetrics()
+                logProblem("[Snapshot] Metrics did not produce a frame within 10s")
+                return
+            }
             for _ in 0..<30 { _ = renderer.render(); Thread.sleep(forTimeInterval: 0.1) }
 
             let image: CGImage?
@@ -201,7 +210,8 @@ final class PreviewController: NSObject, NSApplicationDelegate, NSWindowDelegate
         }
         // 10fps so the breathing/blink animations look smooth on-screen (metrics
         // themselves are cached and only recomputed every ~2s in the background)
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        let stage = DisplaySet.initial().isAgent
+        timer = Timer.scheduledTimer(withTimeInterval: stage ? 1.0 / 15 : 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
         refresh()
@@ -411,6 +421,14 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         menu.addItem(.separator())
 
+        for set in DisplaySet.allCases {
+            let item = NSMenuItem(title: set.rawValue, action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = set.rawValue
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+
         // Reconnect
         reconnectItem = NSMenuItem(title: "Reconnect", action: #selector(reconnect), keyEquivalent: "r")
         reconnectItem.target = self
@@ -462,6 +480,18 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         // Reconnect visibility
         reconnectItem.isHidden = appState.isConnected
+        for item in menu.items {
+            if let name = item.representedObject as? String {
+                item.state = name == appState.currentSet.rawValue ? .on : .off
+            }
+        }
+    }
+
+    @objc private func selectDisplaySet(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String, let set = DisplaySet(rawValue: name) else { return }
+        appState.currentSet = set
+        appState.applySettings()
+        updateMenuItems()
     }
 
     // MARK: - Preview Window (auto-fallback when LCD is disconnected)
@@ -620,7 +650,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 private func runBenchmark() {
     let args = CommandLine.arguments
     let frames = parseFlag(args, flag: "--benchmark") ?? 120
-    let brightness = parseFlag(args, flag: "-b") ?? 5
+    let brightness = parseFlag(args, flag: "-b")
+        ?? (DisplaySet.initial().isAgent ? 1 : 5)
     let rotate = args.contains("--rotate")
 
     print("[Bench] Frame-rate benchmark — \(frames) frames")
@@ -636,7 +667,12 @@ private func runBenchmark() {
 
     let renderer = MonitorRenderer()
     renderer.startMetrics()
-    Thread.sleep(forTimeInterval: 1.0)  // prime metrics so render() returns frames
+    // Collection primes asynchronously; cold log scans can exceed one second.
+    guard renderer.waitForFirstFrame() != nil else {
+        renderer.stopMetrics()
+        print("[Bench][ERROR] Metrics did not produce a frame within 10s")
+        return
+    }
 
     func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000 }  // ms
 
@@ -700,8 +736,8 @@ private func runGif() {
         print("[GIF] usage: --gif out.gif [--frames N] [--fps F] [--scale S]"); return
     }
     let path = args[gi + 1]
-    let frames = parseFlag(args, flag: "--frames") ?? 40
-    let fps = parseFlag(args, flag: "--fps") ?? 12
+    let frames = max(1, parseFlag(args, flag: "--frames") ?? 40)
+    let fps = max(1, parseFlag(args, flag: "--fps") ?? 12)
     let scale = max(1, parseFlag(args, flag: "--scale") ?? 2)
     let outW = Layout.width / scale, outH = Layout.height / scale
     let delay = 1.0 / Double(fps)
@@ -722,16 +758,49 @@ private func runGif() {
     ] as CFDictionary
 
     print("[GIF] rendering \(frames) frames at \(outW)x\(outH), \(fps)fps → \(path)")
-    for _ in 0..<frames {
+    var stageRenderMS: [Double] = []
+    var stageFrames: [[String: Any]] = []
+    for frame in 0..<frames {
+        if args.contains("--agent-demo") { renderer.stageDemoTime = Double(frame) / Double(fps) }
         autoreleasepool {
-            if let img = renderer.render(), let small = downscaleImage(img, outW, outH) {
+            let renderStart = DispatchTime.now().uptimeNanoseconds
+            let img = renderer.render()
+            if args.contains("--agent-demo") {
+                let scene = renderer.stageSnapshot()
+                stageFrames.append(["frame": frame, "seconds": Double(frame)/Double(fps),
+                                    "phase": scene.state.phase.rawValue, "energy": scene.state.energy,
+                                    "cycle": scene.state.cycle, "eruptions": scene.state.eruptions,
+                                    "targets": scene.state.stopTargets.map(\.label), "angles": scene.motion.reelAngles,
+                                    "brakes": scene.motion.stopped, "latch": scene.motion.latch])
+            }
+            if args.contains("--agent-demo"), frame < 1000 {
+                stageRenderMS.append(Double(DispatchTime.now().uptimeNanoseconds - renderStart) / 1_000_000)
+            }
+            if let img, let small = downscaleImage(img, outW, outH) {
                 CGImageDestinationAddImage(dest, small, frameProps)
+                if args.contains("--agent-demo"), [3*fps, 7*fps, Int(Double(fps)*9.7), 12*fps, 16*fps, 24*fps, 32*fps, 40*fps].contains(frame),
+                   let i = args.firstIndex(of: "--keyframes"), i + 1 < args.count {
+                    let keyURL = URL(fileURLWithPath: args[i + 1]).appendingPathComponent("frame-\(frame / fps)s.png")
+                    if let key = CGImageDestinationCreateWithURL(keyURL as CFURL, "public.png" as CFString, 1, nil) {
+                        CGImageDestinationAddImage(key, img, nil); CGImageDestinationFinalize(key)
+                    }
+                }
             }
         }
-        Thread.sleep(forTimeInterval: delay)   // advance the Date()-based animations
+        if !args.contains("--agent-demo") { Thread.sleep(forTimeInterval: delay) }
     }
     if CGImageDestinationFinalize(dest) {
         print("[GIF] wrote \(path)")
+        if !stageFrames.isEmpty, let data = try? JSONSerialization.data(withJSONObject: stageFrames, options: [.prettyPrinted]) {
+            try? data.write(to: URL(fileURLWithPath: path+".json"))
+        }
+        if !stageRenderMS.isEmpty {
+            let sorted = stageRenderMS.sorted()
+            let average = stageRenderMS.reduce(0, +) / Double(stageRenderMS.count)
+            let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+            print(String(format: "[Render] samples=%d avg=%.3fms p95=%.3fms first=%.3fms (render only, excludes GIF/PNG encoding)",
+                         stageRenderMS.count, average, p95, stageRenderMS[0]))
+        }
     } else {
         print("[GIF][ERROR] finalize failed")
     }
@@ -753,7 +822,8 @@ private func downscaleImage(_ image: CGImage, _ w: Int, _ h: Int) -> CGImage? {
 /// Drive the LCD with polished demo data at 15fps — for photos and the README.
 /// Stop the running MacTR first (it holds the device); Ctrl+C to end the demo.
 private func runDemo() {
-    let brightness = parseFlag(CommandLine.arguments, flag: "-b") ?? 5
+    let brightness = parseFlag(CommandLine.arguments, flag: "-b")
+        ?? (DisplaySet.initial().isAgent ? 1 : 5)
     let rotate = CommandLine.arguments.contains("--rotate")
 
     log("[Demo] Showcase mode — fake data")
@@ -784,7 +854,8 @@ private func runDemo() {
 private func runCLI() {
     let args = CommandLine.arguments
     let isTest = args.contains("--test")
-    let brightness = parseFlag(args, flag: "-b") ?? 5
+    let brightness = parseFlag(args, flag: "-b")
+        ?? (DisplaySet.initial().isAgent ? 1 : 5)
     let rotate = args.contains("--rotate")
 
     log("[*] MacTR CLI — \(isTest ? "USB Test" : "System Monitor")")

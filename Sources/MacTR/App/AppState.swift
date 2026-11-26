@@ -16,8 +16,39 @@ extension Notification.Name {
 
 enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     case systemMonitor = "System Monitor"
+    case pressureCore = "旧压力核心"
+    case agentStage = "机械大转盘"
+    case wastelandReels = "废土滚筒"
 
     var id: String { rawValue }
+    var isAgent: Bool { self != .systemMonitor }
+    var commandName: String {
+        switch self {
+        case .systemMonitor: "system"
+        case .pressureCore: "pressure"
+        case .agentStage: "wheel"
+        case .wastelandReels: "reels"
+        }
+    }
+
+    static func commandSelection(_ arguments: [String]) -> Self? {
+        if let i = arguments.firstIndex(of: "--agent-view"), i+1 < arguments.count {
+            return allCases.first { $0.commandName == arguments[i+1] }
+        }
+        if arguments.contains("--agent-stage") { return .agentStage }
+        if arguments.contains("--agent-demo") { return .wastelandReels }
+        return nil
+    }
+
+    static func restored(_ value: String?) -> Self {
+        if value == "Agent Engine · 机械工作台" { return .agentStage }
+        return value.flatMap(Self.init(rawValue:)) ?? .systemMonitor
+    }
+
+    static func initial(arguments: [String] = CommandLine.arguments,
+                        stored: String? = UserDefaults.standard.string(forKey: "displaySet")) -> Self {
+        commandSelection(arguments) ?? restored(stored)
+    }
 }
 
 // MARK: - AppState
@@ -32,7 +63,9 @@ final class AppState {
     var statusMessage = "Disconnected"
 
     // Display
-    var currentSet: DisplaySet = .systemMonitor
+    var currentSet: DisplaySet = .initial() {
+        didSet { UserDefaults.standard.set(currentSet.rawValue, forKey: "displaySet") }
+    }
     var brightness: Int = 5
     var refreshInterval: Double = 0.5
     var rotateDisplay: Bool = false
@@ -75,6 +108,7 @@ final class AppState {
     // MARK: - Lifecycle
 
     func start() {
+        UserDefaults.standard.set(currentSet.rawValue, forKey: "displaySet")
         applyTheme()
         let eng = DisplayEngine { [weak self] status in
             Task { @MainActor in
@@ -150,7 +184,12 @@ final class DisplayEngine: @unchecked Sendable {
     private let usbQueue = DispatchQueue(label: "com.thermalvision.usb")
     private var device: USBDevice?
     private var hotplug: USBHotplug?
-    private var running = false
+    private let settingsLock = NSLock()
+    private var _running = false
+    private var running: Bool {
+        get { settingsLock.lock(); defer { settingsLock.unlock() }; return _running }
+        set { settingsLock.lock(); _running = newValue; settingsLock.unlock() }
+    }
     private var frameCount = 0
     private var lastFrameSize = 0
 
@@ -168,14 +207,17 @@ final class DisplayEngine: @unchecked Sendable {
     }
 
     func start(set: DisplaySet, brightness: Int, interval: Double, rotate: Bool) {
+        settingsLock.lock()
         self.currentSet = set
         self.brightness = brightness
         self.interval = interval
         self.rotateDisplay = rotate
+        settingsLock.unlock()
+        monitorRenderer.setDisplaySet(set)
 
         usbQueue.async { [weak self] in
             guard let self else { return }
-            // Start background metrics collection (primes before returning)
+            // Prime and collect on the metrics queue while USB connects.
             self.monitorRenderer.startMetrics()
             self.setupHotplug()
             self.connectAndRun()
@@ -215,10 +257,13 @@ final class DisplayEngine: @unchecked Sendable {
 
     func updateSettings(set: DisplaySet, brightness: Int, interval: Double, rotate: Bool) {
         log("[Engine] Settings updated: set=\(set.rawValue), brightness=\(brightness), interval=\(interval), rotate=\(rotate)")
+        settingsLock.lock()
         self.currentSet = set
         self.brightness = brightness
         self.interval = interval
         self.rotateDisplay = rotate
+        settingsLock.unlock()
+        monitorRenderer.setDisplaySet(set)
     }
 
     // MARK: - Private (all on usbQueue)
@@ -267,8 +312,17 @@ final class DisplayEngine: @unchecked Sendable {
         // Metrics already collecting in background via startMetrics()
 
         var nextDeadline = DispatchTime.now()
+        var sampleStart = DispatchTime.now()
+        var sampleFrames = 0
+        var lastSentSet: DisplaySet?
 
         while running {
+            settingsLock.lock()
+            let currentSet = self.currentSet
+            let brightness = self.brightness
+            let interval = self.interval
+            let rotateDisplay = self.rotateDisplay
+            settingsLock.unlock()
             // Adaptive frame rate. The dashboard now always has a moving sprite (the
             // operator chibi breathing/walking), so it's never truly static:
             //   · 15fps while something is actively animating (agent working / hot CPU)
@@ -276,7 +330,7 @@ final class DisplayEngine: @unchecked Sendable {
             //   · the low `interval` only applies to non-animated sets
             let high = (currentSet == .systemMonitor) && monitorRenderer.wantsHighFrameRate()
             let frameInterval: Double
-            if high {
+            if high || currentSet.isAgent {
                 frameInterval = 1.0 / 15.0
             } else if currentSet == .systemMonitor {
                 frameInterval = 1.0 / 12.0
@@ -292,14 +346,14 @@ final class DisplayEngine: @unchecked Sendable {
                 // Wallpapers are already exposed; the brightness boost is for the dark
                 // dashboard only. Boosting a photo blows the whites out, so the saver
                 // sends at level 1 (no multiply).
-                let bright = monitorRenderer.isScreensaverActive() ? 1 : brightness
+                let bright = monitorRenderer.isScreensaverActive() || set.isAgent ? 1 : brightness
                 let rotate = rotateDisplay
 
                 let jpeg: Data?
 
                 switch set {
-                case .systemMonitor:
-                    if let image = monitorRenderer.render() {
+                case .systemMonitor, .pressureCore, .agentStage, .wastelandReels:
+                    if let image = monitorRenderer.render(displaySet: set) {
                         jpeg = JPEGEncoder.encode(image, brightness: bright, rotate: rotate)
                     } else {
                         jpeg = nil
@@ -310,6 +364,17 @@ final class DisplayEngine: @unchecked Sendable {
                     do {
                         try LYProtocol.sendFrame(device: device, jpegData: jpeg)
                         frameCount += 1
+                        sampleFrames += 1
+                        if lastSentSet != set {
+                            log("[Scene] sent mode=\(set.commandName) total=\(frameCount) bytes=\(jpeg.count)")
+                            lastSentSet = set
+                        }
+                        if sampleFrames == 150 {
+                            let seconds = Double(DispatchTime.now().uptimeNanoseconds - sampleStart.uptimeNanoseconds) / 1_000_000_000
+                            let stage = monitorRenderer.stageSnapshot().state
+                            log("[Frames] sent=150 elapsed=\(String(format: "%.2f", seconds))s fps=\(String(format: "%.2f", 150 / seconds)) mode=\(set.commandName) energy=\(stage.energy) queued=\(stage.queued) eruptions=\(stage.eruptions) total=\(frameCount)")
+                            sampleStart = DispatchTime.now(); sampleFrames = 0
+                        }
                         lastFrameSize = jpeg.count
                         if frameCount == 1 {
                             log("[OK] Active! ~\(jpeg.count / 1024)KB/frame")

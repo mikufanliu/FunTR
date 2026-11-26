@@ -14,6 +14,23 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
 
     private let collector = SystemMetricsCollector()
     private let agentCollector = AgentUsageCollector()
+    private let agentStage = AgentStageRenderer()
+    private let mechanicalWheel = MechanicalWheelRenderer()
+    private let pressureCore = PressureCoreRenderer()
+    private var stageScene = AgentStageScene()
+    private let stageBegan = Date.timeIntervalSinceReferenceDate
+    var stageDemoTime: TimeInterval?
+    private var displaySet: DisplaySet = .initial()
+
+    func setDisplaySet(_ set: DisplaySet) {
+        lock.lock(); displaySet = set; lock.unlock()
+    }
+
+    func stageSnapshot() -> AgentStageScene {
+        renderMutex.lock(); defer { renderMutex.unlock() }
+        return stageScene
+    }
+
     // "Dynamic Island" push channel — agents/scripts drop a message onto the LCD.
     private let pinService = PinService()
     // Widget arrangement from ~/.mactr/layout.json (falls back to the built-in default).
@@ -24,6 +41,7 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     // Background metrics collection — decoupled from frame loop for consistent refresh
     private let metricsQueue = DispatchQueue(label: "com.thermalvision.metrics")
     private var metricsRunning = false
+    private var metricsGeneration = 0
     private let lock = NSLock()
 
     // Cached snapshots (written by metricsQueue, read by render thread)
@@ -99,13 +117,24 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     }
 
     /// Start background metrics collection. Call before first render().
-    /// Primes all metrics synchronously, then starts async collection loop.
+    /// Collection and priming share one queue, including reconnects.
     /// Safe to call multiple times — returns immediately if already running.
     func startMetrics() {
+        guard !demoMode else { return }
         lock.lock()
         guard !metricsRunning else { lock.unlock(); return }
         metricsRunning = true
+        metricsGeneration += 1
+        let generation = metricsGeneration
         lock.unlock()
+        metricsQueue.async { [weak self] in
+            guard let self, self.metricsActive(generation) else { return }
+            self.primeMetrics()
+            self.metricsLoop(generation: generation)
+        }
+    }
+
+    private func primeMetrics() {
         log("[Metrics] Starting collection...")
         // Load the arrangement before the first frame. The metrics loop refreshes it
         // afterwards, but its first tick is ~0.3s in — long enough that a short-lived
@@ -131,13 +160,21 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
         _cpu = cpu1
         lock.unlock()
 
-        // Start async collection loop
-        metricsQueue.async { [weak self] in self?.metricsLoop() }
     }
 
     func stopMetrics() {
         log("[Metrics] Stopping collection")
-        metricsRunning = false
+        lock.lock(); metricsRunning = false; metricsGeneration += 1; lock.unlock()
+    }
+
+    /// Headless exports need a bounded readiness wait after asynchronous priming.
+    func waitForFirstFrame(timeout: TimeInterval = 10) -> CGImage? {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if let image = render() { return image }
+            if Date() >= deadline { return nil }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while true
     }
 
     /// True when a column has a live animation (breathing while working, or the
@@ -151,10 +188,15 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
         return a.anyLive
     }
 
-    private func metricsLoop() {
+    private func metricsActive(_ generation: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return metricsRunning && metricsGeneration == generation
+    }
+
+    private func metricsLoop(generation: Int) {
         log("[Metrics] Loop started on metricsQueue")
         var slowTick = 0
-        while metricsRunning {
+        while metricsActive(generation) {
             // This loop is a single never-returning GCD work item, so its implicit
             // autorelease pool is never drained. Everything autoreleased below —
             // JSONSerialization's NSDictionary/CFString graphs, attributesOfItem
@@ -196,7 +238,7 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     // Demo mode: drive the display with polished fake data (for screenshots / photos
     // and open-source showcase). Set before render(); the frame loop keeps its normal
     // memory-safe path (reusable context + autoreleasepool) and animations stay live.
-    var demoMode = false
+    var demoMode = CommandLine.arguments.contains("--agent-demo")
 
     /// Deterministic showcase data. CPU cores gently wave over time so the demo looks
     /// alive on the LCD; everything else is fixed so it reads clearly in a photo.
@@ -373,7 +415,9 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     // share reusableCtx + sparkline history
     private let renderMutex = NSLock()
 
-    func render() -> CGImage? {
+    func render() -> CGImage? { render(displaySet: nil) }
+
+    func render(displaySet override: DisplaySet?) -> CGImage? {
         renderMutex.lock()
         defer { renderMutex.unlock() }
 
@@ -422,9 +466,25 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
         // Background
         Draw.gradientBackground(ctx)
 
-        lock.lock(); let saver = _screensaver; lock.unlock()
+        lock.lock(); let saver = _screensaver; let set = override ?? displaySet; lock.unlock()
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let time = stageDemoTime ?? Date.timeIntervalSinceReferenceDate
+        let stageEntries = demoMode ? AgentStageScene.demoEntries(at: stageDemoTime ?? time-stageBegan) : agents.entries
+        stageScene.update(stageEntries, at: time, reducedMotion: reduced)
         if saver {
             renderScreensaver(ctx)
+        } else if set.isAgent {
+            switch set {
+            case .pressureCore:
+                pressureCore.draw(ctx, entries: stageEntries, state: stageScene.state,
+                                  rotor: stageScene.motion.wheelAngle*30, demo: demoMode, reducedMotion: reduced)
+            case .agentStage:
+                mechanicalWheel.draw(ctx, entries: stageEntries, state: stageScene.state,
+                                     rotor: stageScene.motion.wheelAngle, demo: demoMode, reducedMotion: reduced)
+            case .wastelandReels:
+                agentStage.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
+            case .systemMonitor: break
+            }
         } else {
             renderWidgets(ctx, cpu: cpu, mem: mem, temp: temp, sys: sys, net: net,
                           agents: agents, audioPlaying: audioPlaying)

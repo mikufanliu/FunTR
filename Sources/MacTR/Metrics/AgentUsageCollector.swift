@@ -36,6 +36,8 @@ struct AgentEntry: Sendable {
     // "input needed", "dialog open". nil when it ended its turn normally.
     var waitingFor: String? = nil
     var model: String? = nil        // model id driving this session
+    var toolSignal: AgentToolSignal? = nil
+    var recentTools: [AgentToolSignal] = []
 }
 
 /// One entry in the cross-session activity feed (a state transition).
@@ -68,6 +70,15 @@ struct AgentsSnapshot: Sendable {
 // MARK: - Collector
 
 final class AgentUsageCollector: @unchecked Sendable {
+
+    private var toolFeeds: [String: AgentToolFeed] = [:]
+
+    private func recentTools(path: String, kind: AgentKind) -> [AgentToolSignal] {
+        var feed = toolFeeds[path] ?? AgentToolFeed()
+        let tools = feed.read(path: path, kind: kind)
+        toolFeeds[path] = feed
+        return tools
+    }
 
     private let fm = FileManager.default
     private let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -111,6 +122,8 @@ final class AgentUsageCollector: @unchecked Sendable {
         let (xEntries, xTokens, xAvail, qUsed, qResets) = collectCodex()
         let all = cEntries + xEntries
         let liveIDs = Set(all.map { $0.id })
+        let paths = Set(all.map { $0.id.components(separatedBy: ":").last ?? "" })
+        toolFeeds = toolFeeds.filter { paths.contains(($0.key as NSString).lastPathComponent) || paths.contains((($0.key as NSString).lastPathComponent as NSString).deletingPathExtension) }
         // Drop flash state for sessions that aged out of the list.
         attentionSince = attentionSince.filter { liveIDs.contains($0.key) }
         prevWaiting = prevWaiting.intersection(liveIDs)
@@ -285,7 +298,9 @@ final class AgentUsageCollector: @unchecked Sendable {
                 kind: .claude, id: id, project: display, message: message,
                 secondsSinceActive: ago, waiting: waiting, flash: flash, isWorking: working,
                 stepCurrent: step?.current, stepTotal: step?.total, stepText: step?.text,
-                waitingFor: waitingFor, model: model))
+                waitingFor: waitingFor, model: model,
+                toolSignal: AgentToolSignal.latest(in: tailLines(path: c.path, maxBytes: 64 * 1024), kind: .claude),
+                recentTools: recentTools(path: c.path, kind: .claude)))
         }
         return (entries, claudeInput + claudeOutput, true)
     }
@@ -512,26 +527,24 @@ final class AgentUsageCollector: @unchecked Sendable {
         // Quota is account-global (may live in a different file than the active one).
         updateCodexQuota()
 
-        // Newest-first; dedup by project (one card per project). Cap the number of
-        // files we fully parse so a day of short sessions stays cheap.
+        // Keep distinct sessions, even in one project, and bound the parsing cost.
         recent.sort { $0.mtime > $1.mtime }
-        var seenProjects = Set<String>()
         var entries: [AgentEntry] = []
         for f in recent.prefix(maxEntriesPerKind * 3) {
             if entries.count >= maxEntriesPerKind { break }
-            let (proj, message, rawWaiting) = codexActivity(path: f.path)
-            let name = proj ?? (f.path as NSString).lastPathComponent
-            if let p = proj, !seenProjects.insert(p).inserted { continue }
+            let (proj, message, rawWaiting, waitingFor) = codexActivity(path: f.path)
             let ago = max(0, Int(now.timeIntervalSince(f.mtime)))
             let step = codexPlan(path: f.path)
-            let id = "codex:" + name
+            let id = "codex:" + (f.path as NSString).lastPathComponent
             let (waiting, flash) = attentionState(id: id, rawWaiting: rawWaiting, ago: ago)
             let working = !rawWaiting && ago < 90
             entries.append(AgentEntry(
                 kind: .codex, id: id, project: proj, message: message,
                 secondsSinceActive: ago, waiting: waiting, flash: flash, isWorking: working,
                 stepCurrent: step?.current, stepTotal: step?.total, stepText: step?.text,
-                model: codexModel(path: f.path)))
+                waitingFor: waitingFor, model: codexModel(path: f.path),
+                toolSignal: AgentToolSignal.latest(in: tailLines(path: f.path, maxBytes: 64 * 1024), kind: .codex),
+                recentTools: recentTools(path: f.path, kind: .codex)))
         }
         let q = codexQuotaCache
         return (entries, codexInput + codexOutput, true, q?.used, q?.resets)
@@ -688,7 +701,7 @@ final class AgentUsageCollector: @unchecked Sendable {
     /// (project, activity, needsAttention). Attention: the last significant event is
     /// task_complete (done) or an approval request (waiting for the user); a newer
     /// user message or a running tool call cancels it.
-    private func codexActivity(path: String) -> (String?, String?, Bool) {
+    private func codexActivity(path: String) -> (String?, String?, Bool, String?) {
         // cwd lives in the head session_meta line, but that line embeds the full
         // system prompt (tens of KB) so a JSON parse would need the whole line.
         // cwd appears before the prompt, so pull it by substring from a head chunk.
@@ -715,6 +728,7 @@ final class AgentUsageCollector: @unchecked Sendable {
         var reasoning: String?
         var attention = false
         var stateDetermined = false
+        var waitingFor: String?
         for line in tailLines(path: path, maxBytes: 256 * 1024).reversed() {
             guard let obj = parseJSON(line),
                   let payload = obj["payload"] as? [String: Any],
@@ -724,6 +738,7 @@ final class AgentUsageCollector: @unchecked Sendable {
             if !stateDetermined {
                 if type == "task_complete" || type.contains("approval_request") {
                     attention = true; stateDetermined = true
+                    if type.contains("approval_request") { waitingFor = "approval" }
                 } else if workingTypes.contains(type)
                             || (type == "message" && payload["role"] as? String == "user") {
                     attention = false; stateDetermined = true
@@ -752,7 +767,7 @@ final class AgentUsageCollector: @unchecked Sendable {
             if message != nil && stateDetermined { break }
         }
         let activity = message ?? reasoning
-        return (project, activity, attention)
+        return (project, activity, attention, waitingFor)
     }
 
     /// Pull a JSON string value by key via substring scan — cheaper than parsing,

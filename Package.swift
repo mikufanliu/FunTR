@@ -40,5 +40,6 @@ let package = Package(
                 .linkedLibrary("usb-1.0"),
             ]
         ),
+        .testTarget(name: "FunTRTests", dependencies: ["FunTR"]),
     ]
 )
