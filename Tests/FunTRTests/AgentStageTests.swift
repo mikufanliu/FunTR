@@ -207,11 +207,11 @@ final class AgentStageTests: XCTestCase {
 
     func testJetGeometryIsThinBoundedAndExpires() {
         for i in 0..<108 {
-            XCTAssertNil(MechanicalWheelRenderer.jetFilament(index: i, age: -0.1))
-            XCTAssertNil(MechanicalWheelRenderer.jetFilament(index: i, age: .nan))
-            XCTAssertNil(MechanicalWheelRenderer.jetFilament(index: i, age: 3))
+            XCTAssertNil(AgentStageRenderer.jetFilament(index: i, age: -0.1))
+            XCTAssertNil(AgentStageRenderer.jetFilament(index: i, age: .nan))
+            XCTAssertNil(AgentStageRenderer.jetFilament(index: i, age: 3))
             for frame in 1..<180 {
-                guard let ray = MechanicalWheelRenderer.jetFilament(index: i, age: Double(frame)/60) else { continue }
+                guard let ray = AgentStageRenderer.jetFilament(index: i, age: Double(frame)/60) else { continue }
                 for p in [ray.start, ray.end] {
                     XCTAssertTrue(p.x.isFinite && p.y.isFinite)
                     XCTAssertTrue((0...1920).contains(p.x) && (12...468).contains(p.y))
@@ -220,21 +220,21 @@ final class AgentStageTests: XCTestCase {
                 XCTAssertTrue(ray.width > 0 && ray.width <= 1.8)
             }
         }
-        let beam = MechanicalWheelRenderer.jetFilament(index: 0, age: 0.4)!
-        XCTAssertEqual(beam.start, CGPoint(x: 1378, y: 229.02))
+        let beam = AgentStageRenderer.jetFilament(index: 0, age: 0.4)!
+        XCTAssertEqual(beam.start, CGPoint(x: 1378, y: 144.02))
         XCTAssertGreaterThan(hypot(beam.end.x-beam.start.x, beam.end.y-beam.start.y), 440)
         XCTAssertLessThan(beam.end.y, beam.start.y)
-        XCTAssertLessThan(MechanicalWheelRenderer.jetFilament(index: 0, age: 2.6)!.alpha, beam.alpha)
-        XCTAssertNil(MechanicalWheelRenderer.jetFilament(index: 108, age: 0.4))
+        XCTAssertLessThan(AgentStageRenderer.jetFilament(index: 0, age: 2.6)!.alpha, beam.alpha)
+        XCTAssertNil(AgentStageRenderer.jetFilament(index: 108, age: 0.4))
     }
 
     func testTransmissionMaintainsMeshRodLengthAndGuideStroke() {
-        let centers = MechanicalWheelRenderer.driveCenters
-        let radii = MechanicalWheelRenderer.driveRadii
+        let centers = AgentStageRenderer.driveCenters
+        let radii = AgentStageRenderer.driveRadii
         XCTAssertEqual(hypot(centers.1.x-centers.0.x,centers.1.y-centers.0.y),radii.0+radii.1)
         XCTAssertEqual(hypot(centers.2.x-centers.1.x,centers.2.y-centers.1.y),radii.1+radii.2)
         for frame in 0...240 {
-            let pose = MechanicalWheelRenderer.transmission(at: Double(frame) * .pi/60)
+            let pose = AgentStageRenderer.transmission(at: Double(frame) * .pi/60)
             XCTAssertTrue(pose.pin.x.isFinite && pose.pin.y.isFinite && pose.slider.x.isFinite)
             XCTAssertEqual(hypot(pose.pin.x-centers.2.x,pose.pin.y-centers.2.y),23,accuracy: 0.0001)
             XCTAssertEqual(hypot(pose.pin.x-pose.slider.x,pose.pin.y-pose.slider.y),110,accuracy: 0.0001)
@@ -244,18 +244,18 @@ final class AgentStageTests: XCTestCase {
             XCTAssertEqual(cos(pose.angles.0*24 + pose.angles.1*16),-1,accuracy: 0.0001)
             XCTAssertEqual(cos(pose.angles.1*16 + pose.angles.2*20),-1,accuracy: 0.0001)
         }
-        let first = MechanicalWheelRenderer.transmission(at: 0)
-        let next = MechanicalWheelRenderer.transmission(at: 0.1)
+        let first = AgentStageRenderer.transmission(at: 0)
+        let next = AgentStageRenderer.transmission(at: 0.1)
         XCTAssertGreaterThan(next.angles.0-first.angles.0,0)
         XCTAssertLessThan(next.angles.1-first.angles.1,0)
         XCTAssertGreaterThan(next.angles.2-first.angles.2,0)
         XCTAssertEqual((next.angles.1-first.angles.1)/(next.angles.0-first.angles.0),-1.5,accuracy: 0.0001)
         XCTAssertEqual((next.angles.2-first.angles.2)/(next.angles.0-first.angles.0),1.2,accuracy: 0.0001)
         for recoil in [0.0,0.5,4.0] {
-            let nozzle = MechanicalWheelRenderer.nozzlePosition(shake: 0.8,recoil: recoil)
-            let ray = MechanicalWheelRenderer.jetFilament(index: 9,age: 0.05,nozzle: nozzle)!
+            let nozzle = AgentStageRenderer.nozzlePosition(shake: 0.8,recoil: recoil)
+            let ray = AgentStageRenderer.jetFilament(index: 9,age: 0.05,nozzle: nozzle)!
             XCTAssertEqual(ray.start,nozzle)
-            XCTAssertEqual(nozzle.y,231+recoil)
+            XCTAssertEqual(nozzle.y,146+recoil)
             XCTAssertEqual(nozzle.x,1378.8)
             XCTAssertTrue((12...468).contains(ray.end.y))
         }

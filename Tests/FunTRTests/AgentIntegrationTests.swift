@@ -80,7 +80,7 @@ final class AgentIntegrationTests: XCTestCase {
         XCTAssertEqual(renderer.stageSnapshot().state.energy, 20)
         let targets = renderer.stageSnapshot().state.stopTargets
         for frame in 1...60 {
-            renderer.setDisplaySet(DisplaySet.allCases[frame%4])
+            renderer.setDisplaySet(DisplaySet.allCases[frame%DisplaySet.allCases.count])
             renderer.stageDemoTime = 8+Double(frame)/15
             XCTAssertNotNil(renderer.render())
             XCTAssertEqual(renderer.stageSnapshot().state.stopTargets, targets)
@@ -128,16 +128,24 @@ final class AgentIntegrationTests: XCTestCase {
     }
 
     func testPersistedDisplayMigrationAndCLISelection() {
-        XCTAssertEqual(DisplaySet.restored("Agent Engine · 机械工作台"), .agentStage)
+        XCTAssertEqual(DisplaySet.allCases, [.systemMonitor, .wastelandReels])
+        for name in ["Agent Engine · 机械工作台", "旧压力核心", "机械大转盘"] {
+            XCTAssertEqual(DisplaySet.restored(name), .wastelandReels)
+            XCTAssertEqual(DisplaySet.initial(arguments: ["FunTR"], stored: name), .wastelandReels)
+        }
         XCTAssertEqual(DisplaySet.restored("System Monitor"), .systemMonitor)
         XCTAssertEqual(DisplaySet.restored("unknown"), .systemMonitor)
         for set in DisplaySet.allCases {
             XCTAssertEqual(DisplaySet.restored(set.rawValue), set)
             XCTAssertEqual(DisplaySet.initial(arguments: ["FunTR", "--agent-view", set.commandName], stored: "System Monitor"), set)
         }
-        XCTAssertEqual(DisplaySet.commandSelection(["FunTR", "--agent-stage"]), .agentStage)
+        XCTAssertEqual(DisplaySet.commandSelection(["FunTR", "--agent-stage"]), .wastelandReels)
         XCTAssertEqual(DisplaySet.commandSelection(["FunTR", "--agent-demo"]), .wastelandReels)
         XCTAssertNil(DisplaySet.commandSelection(["FunTR", "--agent-view", "bad"]))
+        for value in ["pressure", "wheel"] {
+            XCTAssertNil(DisplaySet.commandSelection(["FunTR", "--agent-view", value, "--agent-stage"]))
+        }
+        XCTAssertNil(DisplaySet.commandSelection(["FunTR", "--agent-demo", "--agent-view"]))
     }
 
     func testFirstFrameWaitIsBoundedAndDoesNotInventLiveData() {

@@ -15,8 +15,6 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     private let collector = SystemMetricsCollector()
     private let agentCollector = AgentUsageCollector()
     private let agentStage = AgentStageRenderer()
-    private let mechanicalWheel = MechanicalWheelRenderer()
-    private let pressureCore = PressureCoreRenderer()
     private var stageScene = AgentStageScene()
     private let stageBegan = Date.timeIntervalSinceReferenceDate
     var stageDemoTime: TimeInterval?
@@ -474,17 +472,7 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
         if saver {
             renderScreensaver(ctx)
         } else if set.isAgent {
-            switch set {
-            case .pressureCore:
-                pressureCore.draw(ctx, entries: stageEntries, state: stageScene.state,
-                                  rotor: stageScene.motion.wheelAngle*30, demo: demoMode, reducedMotion: reduced)
-            case .agentStage:
-                mechanicalWheel.draw(ctx, entries: stageEntries, state: stageScene.state,
-                                     rotor: stageScene.motion.wheelAngle, demo: demoMode, reducedMotion: reduced)
-            case .wastelandReels:
-                agentStage.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
-            case .systemMonitor: break
-            }
+            agentStage.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else {
             renderWidgets(ctx, cpu: cpu, mem: mem, temp: temp, sys: sys, net: net,
                           agents: agents, audioPlaying: audioPlaying)

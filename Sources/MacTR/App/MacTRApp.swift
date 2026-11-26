@@ -58,6 +58,11 @@ struct MacTREntry {
     static func main() {
         migrateLegacyDefaults()
 
+        if CommandLine.arguments.contains("--agent-view"), DisplaySet.commandSelection(CommandLine.arguments) == nil {
+            print("[ERROR] --agent-view system|reels")
+            return
+        }
+
         // Optional theme override for headless modes (--theme miku|rhodes|classic).
         if let ti = CommandLine.arguments.firstIndex(of: "--theme"), ti + 1 < CommandLine.arguments.count {
             let arg = CommandLine.arguments[ti + 1]
@@ -86,11 +91,6 @@ struct MacTREntry {
             guard !json.isEmpty else { print("[Pin] usage: --pin '<json>'"); return }
             let ok = PinService.write(json: json)
             print(ok ? "[Pin] queued → \(PinService.pinPath)" : "[Pin][ERROR] write failed")
-            return
-        }
-
-        if CommandLine.arguments.contains("--agent-view"), DisplaySet.commandSelection(CommandLine.arguments) == nil {
-            print("[ERROR] --agent-view system|pressure|wheel|reels")
             return
         }
 

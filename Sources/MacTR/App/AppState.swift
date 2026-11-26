@@ -16,8 +16,6 @@ extension Notification.Name {
 
 enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     case systemMonitor = "System Monitor"
-    case pressureCore = "旧压力核心"
-    case agentStage = "机械大转盘"
     case wastelandReels = "废土滚筒"
 
     var id: String { rawValue }
@@ -25,23 +23,24 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     var commandName: String {
         switch self {
         case .systemMonitor: "system"
-        case .pressureCore: "pressure"
-        case .agentStage: "wheel"
         case .wastelandReels: "reels"
         }
     }
 
     static func commandSelection(_ arguments: [String]) -> Self? {
-        if let i = arguments.firstIndex(of: "--agent-view"), i+1 < arguments.count {
+        if let i = arguments.firstIndex(of: "--agent-view") {
+            guard i+1 < arguments.count else { return nil }
             return allCases.first { $0.commandName == arguments[i+1] }
         }
-        if arguments.contains("--agent-stage") { return .agentStage }
+        if arguments.contains("--agent-stage") { return .wastelandReels }
         if arguments.contains("--agent-demo") { return .wastelandReels }
         return nil
     }
 
     static func restored(_ value: String?) -> Self {
-        if value == "Agent Engine · 机械工作台" { return .agentStage }
+        if let value, ["Agent Engine · 机械工作台", "旧压力核心", "机械大转盘"].contains(value) {
+            return .wastelandReels
+        }
         return value.flatMap(Self.init(rawValue:)) ?? .systemMonitor
     }
 
@@ -352,7 +351,7 @@ final class DisplayEngine: @unchecked Sendable {
                 let jpeg: Data?
 
                 switch set {
-                case .systemMonitor, .pressureCore, .agentStage, .wastelandReels:
+                case .systemMonitor, .wastelandReels:
                     if let image = monitorRenderer.render(displaySet: set) {
                         jpeg = JPEGEncoder.encode(image, brightness: bright, rotate: rotate)
                     } else {
