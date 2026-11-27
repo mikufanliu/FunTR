@@ -60,8 +60,10 @@ Reads **local** Claude Code and Codex session records. Read-only, no network:
   cannot pin a card forever.
 - **Cross-session activity feed** — state transitions scroll along the footer (started /
   finished a turn / waiting on you).
-- **Today's tokens and Codex quota** — the quota is the newest reading across all recent
-  sessions.
+- **Today's tokens and Codex quota** — the newest valid reading across recent sessions.
+  Quota refreshes every 20 seconds, including missing results; unchanged files reuse
+  their results, with at most 256 recent files cached and a 4MiB tail scan per changed
+  file. Tokens still count newly appended complete lines incrementally.
 
 ### 🎨 Themes
 

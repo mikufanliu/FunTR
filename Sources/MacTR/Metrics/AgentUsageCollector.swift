@@ -81,7 +81,11 @@ final class AgentUsageCollector: @unchecked Sendable {
     }
 
     private let fm = FileManager.default
-    private let home = FileManager.default.homeDirectoryForCurrentUser.path
+    private let home: String
+
+    init(home: String = FileManager.default.homeDirectoryForCurrentUser.path) {
+        self.home = home
+    }
 
     // Incremental state, reset on day rollover
     private var dayKey = ""
@@ -112,9 +116,36 @@ final class AgentUsageCollector: @unchecked Sendable {
     // Last-known Codex quota (account-global). The full rate-limit block appears only
     // occasionally and the newest reading may be in a different file than the active
     // one, so we track the newest-by-timestamp across recent files and cache it.
-    private var codexQuotaCache: (used: Double, resets: Date?)?
-    private var codexQuotaTS = ""            // newest reading's timestamp seen so far
+    private(set) var codexQuotaCache: (used: Double, resets: Date?)?
     private var codexQuotaLastScan: Date?
+    private struct QuotaFingerprint: Equatable {
+        let device: UInt64
+        let inode: UInt64
+        let size: UInt64
+        let mtime: Date
+
+        init?(_ attrs: [FileAttributeKey: Any]) {
+            guard attrs[.type] as? FileAttributeType == .typeRegular,
+                  let device = attrs[.systemNumber] as? NSNumber,
+                  let inode = attrs[.systemFileNumber] as? NSNumber,
+                  let size = attrs[.size] as? NSNumber,
+                  let mtime = attrs[.modificationDate] as? Date else { return nil }
+            self.device = device.uint64Value
+            self.inode = inode.uint64Value
+            self.size = size.uint64Value
+            self.mtime = mtime
+        }
+    }
+    private struct QuotaReading {
+        let timestamp: Date
+        let used: Double
+        let resets: Date?
+    }
+    private struct QuotaFile {
+        let fingerprint: QuotaFingerprint
+        let reading: QuotaReading?
+    }
+    private var codexQuotaFiles: [String: QuotaFile] = [:]
 
     func collect() -> AgentsSnapshot {
         rolloverIfNeeded()
@@ -634,52 +665,89 @@ final class AgentUsageCollector: @unchecked Sendable {
             .replacingOccurrences(of: "\\\\", with: "\\")
     }
 
-    /// Refresh the cached quota from the NEWEST full rate-limit reading across recent
-    /// session files (by timestamp). Codex emits the populated `primary` block only
-    /// occasionally and the freshest one can be in a different file than the active
-    /// session, so a single-file tail scan is unreliable. Throttled since it changes
-    /// slowly; lines without a populated primary don't contain "used_percent" and are
-    /// rejected cheaply, so the reversed scan stops at each file's newest reading fast.
-    private func updateCodexQuota() {
-        if let last = codexQuotaLastScan, Date().timeIntervalSince(last) < 20,
-           codexQuotaCache != nil { return }
-        codexQuotaLastScan = Date()
+    /// Cache successful tail scans, including missing readings, for unchanged files.
+    /// Discovery is throttled even when no quota exists; only recent paths are retained.
+    func updateCodexQuota(now: Date = Date()) {
+        if let last = codexQuotaLastScan, now.timeIntervalSince(last) < 20 { return }
+        codexQuotaLastScan = now
 
         let root = home + "/.codex/sessions"
-        let df = DateFormatter(); df.dateFormat = "yyyy/MM/dd"
-        let cutoff = Date().addingTimeInterval(-3 * 86400)
+        let df = DateFormatter()
+        df.dateFormat = "yyyy/MM/dd"
+        let cutoff = now.addingTimeInterval(-3 * 86400)
+        var seen = Set<String>()
+        var newest: QuotaReading?
         for back in 0..<4 {
-            guard let day = Calendar.current.date(byAdding: .day, value: -back, to: Date())
+            guard let day = Calendar.current.date(byAdding: .day, value: -back, to: now)
             else { continue }
             let dir = root + "/" + df.string(from: day)
             for file in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] {
                 guard file.hasSuffix(".jsonl") else { continue }
                 let path = dir + "/" + file
                 guard let attrs = try? fm.attributesOfItem(atPath: path),
-                      let mtime = attrs[.modificationDate] as? Date, mtime >= cutoff
+                      let fingerprint = QuotaFingerprint(attrs), fingerprint.mtime >= cutoff
                 else { continue }
-                // Newest populated reading in this file; update global if newer.
-                // The rate-limit record sits within a few hundred KB of EOF, so scan
-                // backwards for it rather than materialising the whole transcript —
-                // these files reach ~9 MB and this ran every 20s over four days of
-                // them.
-                if let line = lastLine(path: path, containing: "used_percent"),
-                   let obj = parseJSON(line),
-                   let ts = obj["timestamp"] as? String,
-                   let payload = obj["payload"] as? [String: Any],
-                   let limits = payload["rate_limits"] as? [String: Any],
-                   let primary = limits["primary"] as? [String: Any],
-                   let used = (primary["used_percent"] as? NSNumber)?.doubleValue,
-                   ts > codexQuotaTS {
-                    codexQuotaTS = ts
-                    var resets: Date?
-                    if let r = (primary["resets_at"] as? NSNumber)?.doubleValue {
-                        resets = Date(timeIntervalSince1970: r)
+                seen.insert(path)
+                let cached: QuotaFile
+                if let previous = codexQuotaFiles[path], previous.fingerprint == fingerprint {
+                    cached = previous
+                } else {
+                    codexQuotaFiles.removeValue(forKey: path)
+                    do {
+                        let reading = try readCodexQuota(path: path)
+                        guard let after = try? fm.attributesOfItem(atPath: path),
+                              QuotaFingerprint(after) == fingerprint else { continue }
+                        cached = QuotaFile(fingerprint: fingerprint, reading: reading)
+                        codexQuotaFiles[path] = cached
+                    } catch {
+                        // Retry failed reads at the next refresh rather than caching a failure.
+                        continue
                     }
-                    codexQuotaCache = (used, resets)
+                }
+                if let reading = cached.reading,
+                   reading.resets.map({ $0 > now }) ?? true,
+                   newest == nil || reading.timestamp > newest!.timestamp {
+                    newest = reading
                 }
             }
         }
+        codexQuotaFiles = Dictionary(uniqueKeysWithValues: codexQuotaFiles
+            .filter { seen.contains($0.key) }
+            .sorted { $0.value.fingerprint.mtime > $1.value.fingerprint.mtime }
+            .prefix(256).map { ($0.key, $0.value) })
+        codexQuotaCache = newest.map { ($0.used, $0.resets) }
+    }
+
+    /// A matching word in message text must not mask an older real quota record.
+    private func readCodexQuota(path: String) throws -> QuotaReading? {
+        let iso = ISO8601DateFormatter()
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var newest: QuotaReading?
+        try scanLastLines(path: path, containing: "used_percent") { line in
+            guard let obj = self.parseJSON(line), obj["type"] as? String == "event_msg",
+                  let ts = obj["timestamp"] as? String,
+                  let timestamp = fractional.date(from: ts) ?? iso.date(from: ts),
+                  let payload = obj["payload"] as? [String: Any],
+                  payload["type"] as? String == "token_count",
+                  let limits = payload["rate_limits"] as? [String: Any],
+                  let primary = limits["primary"] as? [String: Any],
+                  let number = primary["used_percent"] as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID() else { return false }
+            let used = number.doubleValue
+            guard used.isFinite, (0...100).contains(used) else { return false }
+            var resets: Date?
+            if let value = primary["resets_at"], !(value is NSNull) {
+                guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                      number.doubleValue.isFinite else { return false }
+                resets = Date(timeIntervalSince1970: number.doubleValue)
+            }
+            if newest == nil || timestamp > newest!.timestamp {
+                newest = QuotaReading(timestamp: timestamp, used: used, resets: resets)
+            }
+            return false
+        }
+        return newest
     }
 
     /// Sum per-request deltas (`last_token_usage`), NOT `total_token_usage`:
@@ -851,55 +919,66 @@ final class AgentUsageCollector: @unchecked Sendable {
         }
     }
 
-    /// Newest line containing `needle`, found by scanning backwards from EOF in
-    /// `chunk`-sized windows. For a needle that reliably sits near the end of a
-    /// multi-megabyte transcript this beats reading the whole tail: it stops at the
-    /// first window that has a hit instead of materialising every line first.
+    /// Newest matching line; the model lookup shares the quota scanner's chunk handling.
     private func lastLine(path: String, containing needle: String,
-                          chunk: Int = 256 * 1024,
                           maxScan: Int = 4 * 1024 * 1024) -> String? {
-        guard let fh = FileHandle(forReadingAtPath: path) else { return nil }
+        var found: String?
+        try? scanLastLines(path: path, containing: needle, maxScan: maxScan) { line in
+            found = line
+            return true
+        }
+        return found
+    }
+
+    /// Visit complete lines backwards, carrying split/long lines across read boundaries.
+    private func scanLastLines(path: String, containing needle: String,
+                               chunk: Int = 256 * 1024,
+                               maxScan: Int = 4 * 1024 * 1024,
+                               visit: (String) -> Bool) throws {
+        let fh = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
         defer { try? fh.close() }
-        let size = (try? fh.seekToEnd()) ?? 0
-        guard size > 0 else { return nil }
-
-        var end = size                      // exclusive upper bound of the window
+        var end = try fh.seekToEnd()
         var scanned = 0
-        // Carry the partial line at the window's start into the next (earlier)
-        // window, so a line straddling a chunk boundary is never split.
         var carry = Data()
-
+        var firstWindow = true
         while end > 0 && scanned < maxScan {
-            let start = end > UInt64(chunk) ? end - UInt64(chunk) : 0
-            try? fh.seek(toOffset: start)
-            guard var data = try? fh.read(upToCount: Int(end - start)), !data.isEmpty
-            else { return nil }
+            let count = min(chunk, maxScan - scanned)
+            let start = end > UInt64(count) ? end - UInt64(count) : 0
+            try fh.seek(toOffset: start)
+            guard var data = try fh.read(upToCount: Int(end - start)),
+                  data.count == Int(end - start) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            scanned += data.count
+            if firstWindow {
+                // An append in progress is not a complete JSONL record yet.
+                if let lastNL = data.lastIndex(of: UInt8(ascii: "\n")) {
+                    data = Data(data[...lastNL])
+                    firstWindow = false
+                } else {
+                    data.removeAll()
+                }
+            }
             data.append(carry)
-            scanned += Int(end - start)
-
-            // Everything before the first newline is a partial line — defer it.
             let bodyStart: Data.Index
             if start == 0 {
                 bodyStart = data.startIndex
                 carry = Data()
             } else if let firstNL = data.firstIndex(of: UInt8(ascii: "\n")) {
                 bodyStart = data.index(after: firstNL)
-                carry = data[data.startIndex..<firstNL]
+                carry = Data(data[..<firstNL])
             } else {
-                carry = data          // no newline at all — keep growing the carry
+                carry = data
                 end = start
                 continue
             }
-
             for chunkLine in data[bodyStart...].split(separator: UInt8(ascii: "\n")).reversed() {
                 guard let line = String(data: Data(chunkLine), encoding: .utf8),
-                      line.contains(needle)
-                else { continue }
-                return line
+                      line.contains(needle) else { continue }
+                if visit(line) { return }
             }
             end = start
         }
-        return nil
     }
 
     private func parseJSON(_ s: String) -> [String: Any]? {
