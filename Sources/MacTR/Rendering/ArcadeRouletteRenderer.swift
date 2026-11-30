@@ -246,23 +246,22 @@ final class ArcadeRouletteRenderer {
             ctx.clip(to: CGRect(x: cabRect.minX + 20, y: cabRect.minY + 310, width: 94, height: 115))
         }
 
-        let coinX = slotX - CGFloat((1.0 - min(1.0, u * 1.35)) * 46.0)
+        let coinX = slotX - CGFloat((1.0 - min(1.0, u * 1.35)) * 48.0)
         let coinY = (slotTopY + slotBotY) / 2 - CGFloat(sin(u * .pi) * 24.0)
         // Perspective foreshortening as the coin turns edge-on to slip into the vertical slot
         let xFlip = max(0.24, CGFloat(cos(min(1.0, u * 1.15) * .pi * 0.42)))
-        let radius: CGFloat = 20.0
+        let cardIdx = (state.totalObservedCalls + state.energy + state.cycle) % 9
 
-        ctx.translateBy(x: coinX, y: coinY)
-        ctx.scaleBy(x: xFlip, y: 1.0)
-
-        // 3D Gold + Neon Arcade Token
-        circle(ctx, CGPoint(x: 3, y: 3), radius + 1, inkBlack)
-        circle(ctx, .zero, radius, popYellow)
-        circle(ctx, .zero, radius - 3.5, tokenCol)
-        ring(ctx, .zero, radius, inkBlack, 3.0)
-        ring(ctx, .zero, radius - 3.5, comicWhite, 1.6)
-        Draw.centeredText(ctx, toolLabel, cx: 0, y: -7,
-                          font: .monospacedSystemFont(ofSize: 10.5, weight: .bold), color: inkBlack)
+        CoinPusherRenderer.drawUnifiedArcadeToken(
+            ctx,
+            center: CGPoint(x: coinX, y: coinY),
+            rx: 22.0 * xFlip,
+            ry: 21.0,
+            thickness: max(2.8, 5.5 * (1.0 - xFlip * 0.4)),
+            cardIndex: cardIdx,
+            rimColor: tokenCol,
+            highlight: true
+        )
         ctx.restoreGState()
 
         // Insertion spark flash right on the vertical slot mouth when coin enters (u in 0.45..0.85)

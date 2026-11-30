@@ -140,7 +140,7 @@ struct AgentStageState {
     private(set) var lastToolName: String = "Run"
     private(set) var stopTargets: [AgentToolCategory] = [.unknown, .unknown, .unknown]
     private(set) var stopCardTargets: [Int] = [0, 1, 2]
-    private var totalObservedCalls = 0
+    private(set) var totalObservedCalls = 0
     private(set) var cycle = 0
     private(set) var eruptions = 0
     private(set) var phase = EnergyPhase.charging

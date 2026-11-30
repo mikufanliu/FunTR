@@ -20,6 +20,7 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     private let fighterArena = FighterArenaRenderer()
     private let cyberBartender = CyberBartenderRenderer()
     private let coinPusher = CoinPusherRenderer()
+    private let oceanFishing = OceanFishingRenderer()
     private var stageScene = AgentStageScene()
     private let stageBegan = Date.timeIntervalSinceReferenceDate
     var stageDemoTime: TimeInterval?
@@ -488,6 +489,8 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
             cyberBartender.draw(ctx, entries: stageEntries, scene: stageScene, audioPlaying: audioPlaying, demo: demoMode, reducedMotion: reduced)
         } else if set == .coinPusher {
             coinPusher.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
+        } else if set == .oceanFishing {
+            oceanFishing.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else if set.isAgent {
             agentStage.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else {

@@ -137,7 +137,7 @@ final class AgentIntegrationTests: XCTestCase {
     func testPersistedDisplayMigrationAndCLISelection() {
         XCTAssertEqual(DisplaySet.allCases, [
             .systemMonitor, .wastelandReels, .comicSlots, .arcadeRoulette,
-            .fighterArena, .cyberBartender, .coinPusher
+            .fighterArena, .cyberBartender, .coinPusher, .oceanFishing
         ])
         for name in ["Agent Engine · 机械工作台", "旧压力核心", "机械大转盘"] {
             XCTAssertEqual(DisplaySet.restored(name), .wastelandReels)

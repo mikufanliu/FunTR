@@ -19,6 +19,27 @@ import Foundation
 final class CoinPusherRenderer {
     private var backdrop: CGImage?
 
+    private struct BedToken {
+        let id: Int
+        var xFrac: CGFloat    // -0.84 .. +0.84 across perspective bed width
+        var yDepth: CGFloat   // 0.0 (top shelf ~264) .. 1.02 (front cliff lip ~442)
+        var vy: CGFloat       // downward velocity when falling off the front cliff (> 1.0)
+        var vx: CGFloat       // slight horizontal spread when falling
+        let cardIndex: Int
+        let kind: AgentKind
+        let isGoldChip: Bool
+        var highlightUntil: Double
+    }
+
+    private var bedTokens: [BedToken] = []
+    private var fallingTokens: [BedToken] = []
+    private var nextTokenID: Int = 1
+    private var lastObservedCalls: Int = -1
+    private var lastSimTime: Double?
+    private var lastPusherPhase: CGFloat = 0
+    private var droppedTotalCount: Int = 0
+    private var eruptSpawnIndex: Int = 0
+
     private let bgDeep     = CGColor(red: 0.040, green: 0.025, blue: 0.085, alpha: 1)
     private let bgMid      = CGColor(red: 0.105, green: 0.055, blue: 0.195, alpha: 1)
     private let inkBlack   = CGColor(red: 0.035, green: 0.028, blue: 0.055, alpha: 1)
@@ -78,17 +99,21 @@ final class CoinPusherRenderer {
         drawCGImage(ctx, CoinPusherAsset.cabinetFrame, in: CGRect(x: 0, y: 0, width: 1920, height: 480))
 
         // =========================================================================================
-        // LAYER 3 (ACTIVE MECHANICAL STAGE): Reciprocating Golden Pusher Bar, 3D Heroine Coin Bed,
-        // Chute Exit Coin Drops, Right Plasma Cannon Charge Rings, and Full-Screen Jackpot Fountain!
+        // LAYER 3 (ACTIVE MECHANICAL STAGE): Physics-Driven Reciprocating Pusher Bar, Accumulating
+        // 3D Medallion Heap, Chute Exit Drops, Cliff Cascade & Full-Screen Fountain!
         // =========================================================================================
+        updateTokenPhysics(state: state, agents: agents, time: t, working: working,
+                           release: release, reducedMotion: reducedMotion)
         drawReciprocatingPusherAndCoinBed(ctx, state: state, motion: motion, time: t,
                                           working: working, pressure: pressure,
                                           release: release, reducedMotion: reducedMotion)
         drawChuteExitTumblingCoins(ctx, state: state, agents: agents, time: t,
                                    working: working, release: release, reducedMotion: reducedMotion)
 
-        // Composite the foreground lower brass rail & front coin heap lip over the bottom edge of moving coins!
+        // Composite the foreground lower brass rail & front coin heap lip over the bed,
+        // then draw coins actively cascading OVER the front cliff edge so they visibly drop into the tray!
         drawCGImage(ctx, CoinPusherAsset.foregroundLip, in: CGRect(x: 0, y: 340, width: 1920, height: 140))
+        drawCliffFallingTokens(ctx, state: state, time: t, release: release)
 
         drawRightJackpotCannonAndScoreboard(ctx, state: state, motion: motion, time: t,
                                             working: working, pressure: pressure,
@@ -198,82 +223,83 @@ final class CoinPusherRenderer {
                     prev = cur
                 }
 
-                // Animated coins tumbling down the glass tube whenever working, pulsing, or erupting
-                let coinSpeed = release ? 2.4 : (working ? 1.35 : 0.55)
-                let coinCount = 5
-                for k in 0..<coinCount {
-                    let phase = (time * coinSpeed + Double(k) / Double(coinCount) + Double(cIdx) * 0.27)
-                        .truncatingRemainder(dividingBy: 1.0)
-                    let u = CGFloat(phase)
-                    let cx = chute.top.x + (chute.bot.x - chute.top.x) * u + CGFloat(sin(phase * .pi * 4 + Double(k))) * 9.0
+                // Animated coins tumbling down the glass tube strictly when a tool pulse fires or during eruption!
+                for (pIdx, (id, at)) in state.pulseAt.enumerated() {
+                    let age = time - at
+                    guard age >= 0 && age < 0.65 else { continue }
+                    let kind = agents.first(where: { $0.id == id })?.kind ?? state.lastPulseKind
+                    let targetChute = (kind == .codex) ? 1 : 0
+                    guard targetChute == cIdx else { continue }
+                    let u = CGFloat(age / 0.65)
+                    let cx = chute.top.x + (chute.bot.x - chute.top.x) * u + CGFloat(sin(Double(u) * .pi * 3)) * 7.0
                     let cy = chute.top.y + (chute.bot.y - chute.top.y) * u
-                    let kind: AgentKind = (k + cIdx) % 3 == 0 ? .gemini : ((k + cIdx) % 3 == 1 ? .codex : .claude)
-                    let cCol = release ? popYellow : agentColor(kind)
-
-                    // Sparkle trail above falling coin
-                    line(ctx, cx - 10, cy - 16, cx, cy, cCol.copy(alpha: 0.75)!, 3.0)
+                    let cCol = agentColor(kind)
+                    line(ctx, cx - 10, cy - 16, cx, cy, cCol.copy(alpha: 0.78)!, 3.0)
                     circle(ctx, CGPoint(x: cx - 5, y: cy - 9), 2.5, comicWhite)
-
-                    // Tumbling 3D neon coin inside glass tube
-                    let coinR: CGFloat = 14.5
-                    circle(ctx, CGPoint(x: cx, y: cy), coinR + 2, inkBlack)
-                    circle(ctx, CGPoint(x: cx, y: cy), coinR, cCol)
-                    ring(ctx, CGPoint(x: cx, y: cy), coinR - 2.5, comicWhite, 1.8)
-                    let card = CrewPassAsset.card(at: (k * 2 + cIdx * 3 + state.cycle) % 9)
-                    Draw.centeredText(ctx, card.code, cx: Int(cx), y: Int(cy - 6),
-                                      font: .monospacedSystemFont(ofSize: 10.5, weight: .bold), color: inkBlack)
+                    Self.drawUnifiedArcadeToken(
+                        ctx,
+                        center: CGPoint(x: cx, y: cy),
+                        rx: 15.5,
+                        ry: 13.0,
+                        thickness: 3.5,
+                        cardIndex: (state.totalObservedCalls + pIdx) % 9,
+                        rimColor: cCol,
+                        highlight: true
+                    )
+                }
+                if release {
+                    for k in 0..<3 {
+                        let phase = (time * 2.5 + Double(k) / 3.0 + Double(cIdx) * 0.27).truncatingRemainder(dividingBy: 1.0)
+                        let u = CGFloat(phase)
+                        let cx = chute.top.x + (chute.bot.x - chute.top.x) * u
+                        let cy = chute.top.y + (chute.bot.y - chute.top.y) * u
+                        Self.drawUnifiedArcadeToken(
+                            ctx,
+                            center: CGPoint(x: cx, y: cy),
+                            rx: 15.0,
+                            ry: 12.5,
+                            thickness: 3.5,
+                            cardIndex: (k * 2 + cIdx * 3 + state.cycle) % 9,
+                            rimColor: popYellow,
+                            highlight: true
+                        )
+                    }
                 }
             }
             ctx.restoreGState()
         }
     }
 
-    // Chute exit coin drops & pulse bursts (`state.pulseAt`) splashing onto the left pusher bed (`x: 390..640, y: 255..335`)
+    // Chute exit coin drops & pulse bursts (`state.pulseAt`) splashing onto the upper pusher shelf (`x: 390..720, y: 255..310`)
     private func drawChuteExitTumblingCoins(_ ctx: CGContext, state: AgentStageState, agents: [AgentEntry],
                                             time: Double, working: Bool, release: Bool, reducedMotion: Bool) {
         guard !reducedMotion else { return }
 
-        // 1. Explicit tool pulse coins (`state.pulseAt`) shooting out of the twin chute mouths onto the bed!
+        // Explicit tool pulse coins (`state.pulseAt`) shooting out of the twin chute mouths onto the upper shelf!
         let chuteStarts = [CGPoint(x: 472, y: 266), CGPoint(x: 590, y: 260)]
-        let bedTargets  = [CGPoint(x: 548, y: 326), CGPoint(x: 648, y: 318)]
+        let bedTargets  = [CGPoint(x: 735, y: 274), CGPoint(x: 845, y: 272)]
 
         for (idx, (id, at)) in state.pulseAt.enumerated() {
             let age = time - at
-            guard age >= 0 && age < 0.85 else { continue }
-            let p = CGFloat(age / 0.85)
+            guard age >= 0 && age < 0.72 else { continue }
+            let p = CGFloat(age / 0.72)
             let kind = agents.first(where: { $0.id == id })?.kind ?? state.lastPulseKind
             let cIdx = (kind == .codex) ? 1 : 0
             let p0 = chuteStarts[cIdx]
             let p1 = bedTargets[cIdx]
             let cx = p0.x + (p1.x - p0.x) * p
-            let cy = p0.y + (p1.y - p0.y) * p - sin(p * .pi) * 34.0
+            let cy = p0.y + (p1.y - p0.y) * p - sin(p * .pi) * 32.0
             let col = agentColor(kind)
-            let cardIdx = (idx * 3 + state.energy) % 9
+            let cardIdx = (state.totalObservedCalls + idx) % 9
 
-            // Bright plasma wake & star sparks
             for s in 1...3 {
                 let trailP = max(0, p - CGFloat(s) * 0.08)
                 let tx = p0.x + (p1.x - p0.x) * trailP
-                let ty = p0.y + (p1.y - p0.y) * trailP - sin(trailP * .pi) * 34.0
+                let ty = p0.y + (p1.y - p0.y) * trailP - sin(trailP * .pi) * 32.0
                 circle(ctx, CGPoint(x: tx, y: ty), CGFloat(8 - s * 2), col.copy(alpha: 0.70)!)
             }
-            drawHeroineMedallionCoin(ctx, center: CGPoint(x: cx, y: cy), rx: 22, ry: 16, thickness: 5,
+            drawHeroineMedallionCoin(ctx, center: CGPoint(x: cx, y: cy), rx: 23, ry: 15, thickness: 5,
                                      cardIndex: cardIdx, rimColor: col, highlight: true)
-        }
-
-        // 2. Continuous stream of coins sliding down the twin lower chute trays when working or erupting
-        if working || release {
-            for cIdx in 0..<2 {
-                let u = CGFloat((time * (release ? 3.2 : 1.6) + Double(cIdx) * 0.5).truncatingRemainder(dividingBy: 1.0))
-                let p0 = chuteStarts[cIdx]
-                let p1 = bedTargets[cIdx]
-                let cx = p0.x + (p1.x - p0.x) * u
-                let cy = p0.y + (p1.y - p0.y) * u - sin(u * .pi) * 18.0
-                let kind: AgentKind = cIdx == 0 ? .gemini : .codex
-                let cardIdx = (Int(time * 3) + cIdx * 4) % 9
-                drawHeroineMedallionCoin(ctx, center: CGPoint(x: cx, y: cy), rx: 19, ry: 13.5, thickness: 4.5,
-                                         cardIndex: cardIdx, rimColor: release ? popYellow : agentColor(kind), highlight: release)
-            }
         }
     }
 
@@ -390,18 +416,284 @@ final class CoinPusherRenderer {
         ctx.restoreGState()
     }
 
-    // MARK: - 3. Reciprocating Mechanical Pusher Bed & 9-Heroine AI Medallion Coins (`x: 520..1400, y: 275..472`)
+    // MARK: - 3. Real AI-Driven Coin Pusher Physics & 9-Heroine Medallion Heap (`x: 520..1400, y: 260..476`)
+
+    private func seedInitialBed(at time: Double) {
+        bedTokens.removeAll()
+        fallingTokens.removeAll()
+        nextTokenID = 1
+
+        // Seed a rich multi-layer initial heap of 36 tokens (gold filler tokens + all 9 AI Heroine medallions)
+        // distributed from the upper shelf (`yDepth: 0.08..0.24`) down to the front cliff (`yDepth: 0.30..0.94`)
+        let rows: [(yDepth: CGFloat, count: Int)] = [
+            (0.11, 5), // Riding on top of the reciprocating upper shelf
+            (0.21, 6), // Near the front lip of the upper shelf
+            (0.36, 6), // Upper-mid lower bed
+            (0.54, 7), // Mid lower bed
+            (0.73, 7), // Lower-front showcase bed
+            (0.90, 5)  // Teetering right near the front cliff lip (`yDepth = 1.0`)
+        ]
+        for (rIdx, row) in rows.enumerated() {
+            for k in 0..<row.count {
+                let frac = -0.78 + CGFloat(k) * (1.56 / CGFloat(max(1, row.count - 1)))
+                let jitterX = CGFloat(((rIdx * 7 + k * 13) % 11) - 5) * 0.015
+                let jitterY = CGFloat(((rIdx * 5 + k * 9) % 7) - 3) * 0.014
+                let id = nextTokenID; nextTokenID += 1
+                let cardIdx = (rIdx * 3 + k * 2) % 9
+                let kind: AgentKind = (id % 3 == 0) ? .gemini : ((id % 3 == 1) ? .codex : .claude)
+                // Also interleave pure gold chips behind/between heroine medallions for dense stacked realism!
+                if k < row.count - 1 {
+                    let goldID = nextTokenID; nextTokenID += 1
+                    bedTokens.append(BedToken(
+                        id: goldID,
+                        xFrac: max(-0.84, min(0.84, frac + 0.09 + jitterX * 0.5)),
+                        yDepth: max(0.05, min(0.95, row.yDepth - 0.04 + jitterY)),
+                        vy: 0, vx: 0,
+                        cardIndex: (cardIdx + 4) % 9,
+                        kind: kind,
+                        isGoldChip: true,
+                        highlightUntil: 0
+                    ))
+                }
+                bedTokens.append(BedToken(
+                    id: id,
+                    xFrac: max(-0.82, min(0.82, frac + jitterX)),
+                    yDepth: max(0.06, min(0.96, row.yDepth + jitterY)),
+                    vy: 0, vx: 0,
+                    cardIndex: cardIdx,
+                    kind: kind,
+                    isGoldChip: false,
+                    highlightUntil: 0
+                ))
+            }
+        }
+    }
+
+    private func spawnTokenFromAIInput(kind: AgentKind, cardIndex: Int, at time: Double, highlight: Bool) {
+        let id = nextTokenID; nextTokenID += 1
+        // Drop onto the upper reciprocating shelf (`yDepth: 0.06..0.18`), fanned across `-0.74..+0.74`
+        // with a slight preference toward the left chute for Gemini/Claude and center-right for Codex!
+        let laneSpread = CGFloat(((id * 37) % 100)) / 100.0 // 0.0 .. 0.99
+        let baseX: CGFloat = switch kind {
+        case .gemini: -0.72 + laneSpread * 1.15
+        case .claude: -0.62 + laneSpread * 1.24
+        case .codex:  -0.48 + laneSpread * 1.20
+        }
+        let xFrac = max(-0.80, min(0.80, baseX))
+        let yDepth = 0.06 + CGFloat((id * 19) % 10) * 0.011
+        bedTokens.append(BedToken(
+            id: id,
+            xFrac: xFrac,
+            yDepth: yDepth,
+            vy: 0, vx: 0,
+            cardIndex: cardIndex % 9,
+            kind: kind,
+            isGoldChip: (id % 4 == 0),
+            highlightUntil: highlight ? time + 2.4 : 0
+        ))
+    }
+
+    private func updateTokenPhysics(state: AgentStageState, agents: [AgentEntry], time: Double,
+                                    working: Bool, release: Bool, reducedMotion: Bool) {
+        if bedTokens.isEmpty || lastObservedCalls < 0 {
+            seedInitialBed(at: time)
+            lastObservedCalls = state.totalObservedCalls
+            lastSimTime = time
+        }
+
+        let dt = min(0.10, max(0.0, time - (lastSimTime ?? time)))
+        lastSimTime = time
+
+        // 1. Spawn new physical tokens strictly from real AI Tool Inputs (`state.totalObservedCalls`)!
+        if state.totalObservedCalls < lastObservedCalls {
+            lastObservedCalls = state.totalObservedCalls
+        }
+        let newCalls = min(6, state.totalObservedCalls - lastObservedCalls)
+        if newCalls > 0 {
+            for k in 0..<newCalls {
+                let seq = lastObservedCalls + k + 1
+                let cardIdx = AgentStageState.pickCardIndex(
+                    toolID: "live-\(seq)",
+                    category: state.lastToolCategory,
+                    kind: state.lastPulseKind,
+                    seq: seq
+                )
+                // Each AI tool call drops a flagship Heroine Medallion + a companion Gold Token onto the shelf!
+                spawnTokenFromAIInput(kind: state.lastPulseKind, cardIndex: cardIdx, at: time, highlight: true)
+                let bonusId = nextTokenID; nextTokenID += 1
+                bedTokens.append(BedToken(
+                    id: bonusId,
+                    xFrac: max(-0.82, min(0.82, CGFloat(((seq * 53) % 150) - 75) / 100.0)),
+                    yDepth: 0.10 + CGFloat((seq * 11) % 8) * 0.012,
+                    vy: 0, vx: 0,
+                    cardIndex: (cardIdx + 3) % 9,
+                    kind: state.lastPulseKind,
+                    isGoldChip: true,
+                    highlightUntil: time + 1.2
+                ))
+            }
+            lastObservedCalls = state.totalObservedCalls
+        }
+
+        // During `erupting` (20/20 FEVER), also rain bonus coins onto the upper shelf so the pusher triggers a massive avalanche!
+        if release {
+            let targetEruptSpawns = Int(state.phaseTime * 5.0)
+            if targetEruptSpawns > eruptSpawnIndex {
+                for _ in eruptSpawnIndex..<targetEruptSpawns {
+                    let cIdx = state.stopCardIndices[eruptSpawnIndex % 3]
+                    spawnTokenFromAIInput(kind: state.lastPulseKind, cardIndex: cIdx, at: time, highlight: true)
+                }
+                eruptSpawnIndex = targetEruptSpawns
+            }
+        } else {
+            eruptSpawnIndex = 0
+        }
+
+        guard !reducedMotion, dt > 0.0001 else { return }
+
+        // 2. Reciprocating Pusher Bar Kinematics:
+        //    `pusherPhase` oscillates in 0.0 (retracted) .. 1.0 (fully extended forward).
+        //    The pusher bar face sits at `pusherFrontDepth = 0.20 + pusherPhase * 0.13`.
+        let freq = release ? 5.6 : (working ? 3.2 : 2.0)
+        let rawSin = sin(time * freq)
+        let pusherPhase = CGFloat((rawSin + 1.0) * 0.5)
+        let deltaPush = max(0.0, pusherPhase - lastPusherPhase)
+        lastPusherPhase = pusherPhase
+        let pusherFrontDepth: CGFloat = 0.20 + pusherPhase * (release ? 0.16 : 0.12)
+
+        // 3. Push & Cascade Physics:
+        //    - Coins on the upper shelf (`yDepth < 0.25`) ride forward with the shelf during extension;
+        //      when the shelf retracts (`pusherPhase < lastPusherPhase`), coins near the front edge of the upper shelf
+        //      are scraped off by the back wall and drop onto the lower bed (`yDepth -> 0.28..0.34`)!
+        //    - When the pusher extends (`deltaPush > 0`), its front face (`pusherFrontDepth`) physically shoves
+        //      coins in `0.24..0.42` forward, and that compression wave propagates through the packed heap
+        //      all the way to the front cliff (`yDepth = 1.0`), pushing front-edge coins off the cliff!
+        let crowdFactor = CGFloat(max(0, bedTokens.count - 36)) * 0.006
+        let waveDrive = deltaPush * (release ? 1.35 : (0.62 + crowdFactor))
+
+        for i in bedTokens.indices {
+            if bedTokens[i].yDepth < 0.24 {
+                // Riding on the upper reciprocating deck: gradually advances toward the shelf drop-off (`0.25`)
+                bedTokens[i].yDepth += deltaPush * 0.55 + CGFloat(dt) * (working || release ? 0.035 : 0.008)
+            } else if bedTokens[i].yDepth < pusherFrontDepth + 0.06 {
+                // Directly in front of the mechanical pusher face — shoved forward!
+                bedTokens[i].yDepth = max(bedTokens[i].yDepth, pusherFrontDepth + 0.03) + waveDrive * 0.85
+            } else {
+                // In the main coin bed (`0.30 .. 1.00`): receives the compression wave transmitted through the coin pile!
+                let transmission: CGFloat = bedTokens[i].yDepth < 0.68 ? 0.68 : 0.54
+                bedTokens[i].yDepth += waveDrive * transmission
+            }
+        }
+
+        // Pairwise longitudinal pressure relaxation: when coins pile up in the same lane (`abs(dx) < 0.13`),
+        // back coins physically shove front coins closer to the cliff edge (`yDepth = 1.0`)!
+        let count = bedTokens.count
+        if count > 1 {
+            for i in 0..<count {
+                for j in (i + 1)..<count {
+                    let dx = bedTokens[j].xFrac - bedTokens[i].xFrac
+                    guard abs(dx) < 0.125 else { continue }
+                    let dy = bedTokens[j].yDepth - bedTokens[i].yDepth
+                    let minSep: CGFloat = 0.058
+                    if abs(dy) < minSep {
+                        let overlap = (minSep - abs(dy)) * 0.38
+                        if bedTokens[i].yDepth < bedTokens[j].yDepth {
+                            bedTokens[j].yDepth += overlap * 0.82
+                            bedTokens[i].yDepth = max(0.06, bedTokens[i].yDepth - overlap * 0.18)
+                        } else {
+                            bedTokens[i].yDepth += overlap * 0.82
+                            bedTokens[j].yDepth = max(0.06, bedTokens[j].yDepth - overlap * 0.18)
+                        }
+                        // Slight lateral jostle so coins settle into natural staggered heaps without jittering
+                        let nudge: CGFloat = (dx >= 0 ? 0.003 : -0.003)
+                        bedTokens[j].xFrac = max(-0.84, min(0.84, bedTokens[j].xFrac + nudge))
+                        bedTokens[i].xFrac = max(-0.84, min(0.84, bedTokens[i].xFrac - nudge))
+                    }
+                }
+            }
+        }
+
+        // 4. Coins crossing `yDepth >= 0.98` tip over the front brass cliff and plummet down with gravity!
+        var remainingBed: [BedToken] = []
+        remainingBed.reserveCapacity(bedTokens.count)
+        for var tok in bedTokens {
+            if tok.yDepth >= 0.98 {
+                tok.vy = 0.65 + (release ? 0.45 : 0.15)
+                tok.vx = tok.xFrac * 0.18
+                fallingTokens.append(tok)
+                droppedTotalCount += 1
+            } else {
+                remainingBed.append(tok)
+            }
+        }
+        bedTokens = remainingBed
+
+        // Keep the bed well-populated (if many coins fell during a big push, replenish back-row base coins)
+        if bedTokens.count < 32 {
+            let need = 34 - bedTokens.count
+            for _ in 0..<need {
+                spawnTokenFromAIInput(kind: state.lastPulseKind, cardIndex: nextTokenID % 9, at: time, highlight: false)
+            }
+        } else if bedTokens.count > 76 {
+            // If extreme burst, push the frontmost coins over the cliff
+            bedTokens.sort { $0.yDepth < $1.yDepth }
+            while bedTokens.count > 76 {
+                var front = bedTokens.removeLast()
+                front.yDepth = 0.99
+                front.vy = 0.85
+                front.vx = front.xFrac * 0.20
+                fallingTokens.append(front)
+                droppedTotalCount += 1
+            }
+        }
+
+        // 5. Advance falling cliff coins under gravity (`yDepth` from `0.98` -> `1.48` off the bottom of the screen)
+        var activeFalling: [BedToken] = []
+        for var f in fallingTokens {
+            f.vy += CGFloat(dt) * 3.8 // gravity acceleration
+            f.yDepth += f.vy * CGFloat(dt)
+            f.xFrac += f.vx * CGFloat(dt)
+            if f.yDepth < 1.48 {
+                activeFalling.append(f)
+            }
+        }
+        fallingTokens = activeFalling
+    }
+
+    private func screenGeometry(for tok: BedToken, pushOffset: CGFloat) -> (center: CGPoint, rx: CGFloat, ry: CGFloat, thickness: CGFloat) {
+        let d = max(0.0, min(1.45, tok.yDepth))
+        // Perspective trapezoid mapping:
+        //   d = 0.00 (back of upper shelf) -> y = 258, halfWidth = 265
+        //   d = 0.25 (upper shelf edge)    -> y = 290, halfWidth = 325
+        //   d = 1.00 (front cliff lip)     -> y = 438, halfWidth = 545
+        //   d > 1.00 (falling over cliff)  -> y = 438 + (d - 1.0) * 180
+        let cy: CGFloat
+        if d < 0.24 {
+            cy = 254.0 + d * 125.0 + pushOffset * 0.65
+        } else if d <= 1.0 {
+            cy = 288.0 + (d - 0.24) / 0.76 * 150.0
+        } else {
+            cy = 438.0 + (d - 1.0) * 185.0
+        }
+        let clampedD = min(1.05, d)
+        let halfW: CGFloat = 270.0 + clampedD * 278.0
+        let cx: CGFloat = 964.0 + tok.xFrac * halfW
+
+        let baseScale: CGFloat = tok.isGoldChip ? 0.66 : 1.0
+        let rx: CGFloat = (28.0 + clampedD * 28.0) * baseScale
+        // When falling over the cliff (`d > 1.0`), coins tilt downward so `ry` foreshortens!
+        let tiltFactor: CGFloat = d > 1.0 ? max(0.32, 1.0 - (d - 1.0) * 1.4) : 1.0
+        let ry: CGFloat = (13.5 + clampedD * 15.0) * baseScale * tiltFactor
+        let thickness: CGFloat = (5.0 + clampedD * 5.8) * (tok.isGoldChip ? 0.78 : 1.0)
+        return (CGPoint(x: cx, y: cy), rx, ry, thickness)
+    }
 
     private func drawReciprocatingPusherAndCoinBed(_ ctx: CGContext, state: AgentStageState, motion: AgentStageMotion,
                                                    time: Double, working: Bool, pressure: Double,
                                                    release: Bool, reducedMotion: Bool) {
-        // Reciprocating stroke: `sin(time * 3.2)` as specified (faster overdrive during eruption!)
-        let freq = release ? 6.4 : 3.2
+        let freq = release ? 5.6 : (working ? 3.2 : 2.0)
         let rawWave = reducedMotion ? 0.0 : sin(time * freq)
-        // Pusher shelf slides forward (+y) and backward (-y) between y = 266..296
         let pushOffset = CGFloat((rawWave + 1.0) * 0.5) * (release ? 24.0 : 16.0)
-        // Forward pushing phase (derivative > 0) compresses and shoves the coin rows forward!
-        let forwardDrive = CGFloat(max(0.0, rawWave)) * (release ? 18.0 : 11.0)
 
         // -----------------------------------------------------------------------------------------
         // A. Heavy Golden Mechanical Pusher Shelf Bar (`x: 685..1245, y: 256..298 + pushOffset`)
@@ -410,7 +702,6 @@ final class CoinPusherRenderer {
         let shelfFrontY: CGFloat = 278 + pushOffset
         let shelfThickness: CGFloat = 18.0
 
-        // Top gilded deck of the reciprocating pusher bar (perspective trapezoid)
         let topDeck = CGMutablePath()
         topDeck.addLines(between: [
             CGPoint(x: 725,  y: shelfTopY),
@@ -426,13 +717,11 @@ final class CoinPusherRenderer {
         ctx.restoreGState()
         ctx.setStrokeColor(inkBlack); ctx.setLineWidth(3.2); ctx.addPath(topDeck); ctx.strokePath()
 
-        // Vertical front armored pushing face with yellow/black hazard chevrons & neon plasma vents!
         let frontFace = CGRect(x: 684, y: shelfFrontY, width: 562, height: shelfThickness)
         fill(ctx, frontFace, radius: 3, color: inkBlack)
         gradient(ctx, frontFace.insetBy(dx: 2, dy: 2), colors: [brassGold, brassDark])
         stroke(ctx, frontFace, radius: 3, color: inkBlack, width: 3.2)
 
-        // Glowing neon power cells along the front face of the mechanical pusher bar
         let cellCount = 9
         let cellW: CGFloat = 48.0
         let cellGap: CGFloat = (frontFace.width - 28.0 - CGFloat(cellCount) * cellW) / CGFloat(cellCount - 1)
@@ -448,126 +737,84 @@ final class CoinPusherRenderer {
             stroke(ctx, cellRect, radius: 2.5, color: inkBlack, width: 1.6)
         }
 
-        // Row of bonus gem cubes & stacked gold coins riding on top of the reciprocating pusher shelf!
-        for g in 0..<7 {
-            let gx = 735.0 + CGFloat(g) * 76.0
-            let gy = shelfFrontY - 7.0
-            let col = g % 3 == 0 ? popPink : (g % 3 == 1 ? popCyan : popYellow)
-            drawBeveledGoldChip(ctx, center: CGPoint(x: gx, y: gy), rx: 22, ry: 9.5, thickness: 5.0, rimCol: col)
-        }
-
         // -----------------------------------------------------------------------------------------
-        // B. Multi-Row Perspective Bed of 3D-Beveled AI Heroine Medallions & Gold Coins
-        //    (`x: 520..1400, y: 295..468`, painter's order back-to-front so front coins overlap back coins)
+        // B. Painter's-Order Rendering of the Physical Coin Heap (`bedTokens` sorted back-to-front)
         // -----------------------------------------------------------------------------------------
-        // Row 0 (Back row right against the pusher face, y ~ 308..324)
-        let row0Specs: [(xFrac: CGFloat, cardIdx: Int, rim: CGColor)] = [
-            (-0.74, 3, popCyan), (-0.49, 4, popPurple), (-0.24, 5, popCyan),
-            ( 0.00, 0, popPink), ( 0.24, 1, popOrange), ( 0.49, 2, popCyan), ( 0.74, 6, popPink)
-        ]
-        let row0Y = shelfFrontY + shelfThickness + 16.0 + forwardDrive * 0.45
-        for item in row0Specs {
-            let cx = 964.0 + item.xFrac * 355.0
-            // Gold filler coins around the heroine medallion
-            drawBeveledGoldChip(ctx, center: CGPoint(x: cx - 28, y: row0Y - 6), rx: 19, ry: 9, thickness: 4.5, rimCol: brassRim)
-            drawBeveledGoldChip(ctx, center: CGPoint(x: cx + 26, y: row0Y - 4), rx: 19, ry: 9, thickness: 4.5, rimCol: brassGold)
-            let isWin = (release || state.phase == .cooling) && state.stopCardIndices.contains(item.cardIdx)
-            drawHeroineMedallionCoin(ctx, center: CGPoint(x: cx, y: row0Y), rx: 32, ry: 15.5, thickness: 6.0,
-                                     cardIndex: item.cardIdx, rimColor: item.rim, highlight: isWin)
-        }
-
-        // Row 1 (Middle-back row, y ~ 348..364)
-        let row1Specs: [(xFrac: CGFloat, cardIdx: Int, rim: CGColor)] = [
-            (-0.82, 7, popYellow), (-0.54, 8, popPink), (-0.27, 3, popCyan),
-            ( 0.00, 4, popPurple), ( 0.27, 5, popCyan), ( 0.54, 6, popOrange), ( 0.82, 0, popPink)
-        ]
-        let row1Y: CGFloat = 348.0 + forwardDrive * 0.78
-        for (idx, item) in row1Specs.enumerated() {
-            let wobble = reducedMotion ? 0 : sin(time * 3.2 + Double(idx)) * 2.5
-            let cx = 964.0 + item.xFrac * 425.0 + CGFloat(wobble)
-            drawBeveledGoldChip(ctx, center: CGPoint(x: cx - 34, y: row1Y - 8), rx: 24, ry: 11.5, thickness: 5.5, rimCol: brassGold)
-            drawBeveledGoldChip(ctx, center: CGPoint(x: cx + 34, y: row1Y - 6), rx: 24, ry: 11.5, thickness: 5.5, rimCol: brassRim)
-            let isWin = (release || state.phase == .cooling) && state.stopCardIndices.contains(item.cardIdx)
-            drawHeroineMedallionCoin(ctx, center: CGPoint(x: cx, y: row1Y), rx: 40, ry: 20.0, thickness: 7.5,
-                                     cardIndex: item.cardIdx, rimColor: item.rim, highlight: isWin)
-        }
-
-        // Row 2 (Middle-front showcase row featuring all 9 Heroines in bold 3D perspective, y ~ 392..412)
-        let row2Specs: [(xFrac: CGFloat, cardIdx: Int, rim: CGColor)] = [
-            (-0.86, 5, popCyan),   // 月白娘 KM
-            (-0.60, 0, popPink),   // 双子猫娘 GM
-            (-0.33, 3, popCyan),   // 鲸鱼娘 DS
-            (-0.06, 1, popOrange), // 暖橘娘 CL
-            ( 0.22, 2, popCyan),   // 白龙娘 GPT
-            ( 0.50, 4, popPurple), // 千问娘 QW
-            ( 0.78, 8, popPink)    // 豆包 DB
-        ]
-        let row2Y: CGFloat = 394.0 + forwardDrive * 1.05
-        for (idx, item) in row2Specs.enumerated() {
-            let wobble = reducedMotion ? 0 : cos(time * 3.2 + Double(idx) * 0.9) * 3.0
-            let cx = 964.0 + item.xFrac * 495.0 + CGFloat(wobble)
-            drawBeveledGoldChip(ctx, center: CGPoint(x: cx - 42, y: row2Y - 9), rx: 28, ry: 14, thickness: 6.5, rimCol: brassRim)
-            let isWin = (release || state.phase == .cooling) && state.stopCardIndices.contains(item.cardIdx)
-            drawHeroineMedallionCoin(ctx, center: CGPoint(x: cx, y: row2Y), rx: 50, ry: 26.0, thickness: 9.5,
-                                     cardIndex: item.cardIdx, rimColor: item.rim, highlight: isWin)
-            if idx % 2 == 0 {
-                drawSparklingDiamondGem(ctx, center: CGPoint(x: cx + 44, y: row2Y + 4), size: 16,
-                                        color: idx % 4 == 0 ? popCyan : popPink)
+        let sortedBed = bedTokens.sorted { a, b in
+            if abs(a.yDepth - b.yDepth) > 0.012 {
+                return a.yDepth < b.yDepth
             }
+            if a.isGoldChip != b.isGoldChip {
+                return a.isGoldChip && !b.isGoldChip // Draw gold chips underneath heroine medallions at same depth
+            }
+            return a.id < b.id
         }
 
-        // Row 3 (Front-edge cliff row teetering at the drop lip! Includes the 3 active Stop Target Heroines
-        // plus GLM & Grok so all 9 heroines GM/CL/GPT/DS/QW/KM/GLM/GK/DB are prominently visible on the bed!)
-        let s0 = state.stopCardIndices[0]
-        let s1 = state.stopCardIndices[1]
-        let s2 = state.stopCardIndices[2]
-        let row3Specs: [(xFrac: CGFloat, cardIdx: Int, rim: CGColor)] = [
-            (-0.78, 6,  popCyan),   // 阔耳狐娘 GLM
-            (-0.46, s0, popPink),   // Stop Target 0
-            (-0.14, 7,  popYellow), // 金发娘 GK
-            ( 0.16, s1, popPurple), // Stop Target 1
-            ( 0.48, s2, popCyan),   // Stop Target 2
-            ( 0.78, 8,  popPink)    // 豆包 DB
-        ]
-        let row3Y: CGFloat = 438.0 + forwardDrive * 1.25
-        for (idx, item) in row3Specs.enumerated() {
-            // Teetering drop motion when the pusher shoves forward!
-            let teeter = reducedMotion ? 0 : max(0, sin(time * freq + Double(idx) * 0.5)) * (release ? 14.0 : 7.0)
-            let cx = 964.0 + item.xFrac * 540.0
-            let cy = row3Y + CGFloat(teeter)
-            drawBeveledGoldChip(ctx, center: CGPoint(x: cx - 48, y: cy - 8), rx: 32, ry: 16, thickness: 7.5, rimCol: brassGold)
-            let isStopTarget = (idx == 1 || idx == 3 || idx == 4) && (release || state.phase == .cooling)
-            drawHeroineMedallionCoin(ctx, center: CGPoint(x: cx, y: cy), rx: 58, ry: 30.0, thickness: 11.0,
-                                     cardIndex: item.cardIdx, rimColor: item.rim, highlight: isStopTarget)
-            drawSparklingDiamondGem(ctx, center: CGPoint(x: cx + 48, y: cy + 5), size: 19,
-                                    color: idx % 2 == 0 ? popPurple : popCyan)
+        for tok in sortedBed {
+            let geom = screenGeometry(for: tok, pushOffset: pushOffset)
+            let isStopWin = (release || state.phase == .cooling) && state.stopCardIndices.contains(tok.cardIndex)
+            let isHighlighted = isStopWin || (time < tok.highlightUntil)
+            let rimCol = agentColor(tok.kind)
+            if tok.isGoldChip {
+                drawBeveledGoldChip(ctx, center: geom.center, rx: geom.rx, ry: geom.ry,
+                                    thickness: geom.thickness, rimCol: isHighlighted ? popYellow : brassRim)
+            } else {
+                drawHeroineMedallionCoin(ctx, center: geom.center, rx: geom.rx, ry: geom.ry,
+                                         thickness: geom.thickness, cardIndex: tok.cardIndex,
+                                         rimColor: rimCol, highlight: isHighlighted)
+            }
         }
     }
 
-    // Draws a thick, cel-shaded 3D-beveled AI Heroine Medallion Coin with cylinder edge notches,
-    // clipped circular heroine portrait thumbnail, company logo vector badge, and code label!
-    private func drawHeroineMedallionCoin(_ ctx: CGContext, center c: CGPoint, rx: CGFloat, ry: CGFloat,
-                                          thickness h: CGFloat, cardIndex: Int, rimColor: CGColor, highlight: Bool) {
+    // Drawn AFTER `CoinPusherAsset.foregroundLip` so coins tipping over the front edge visibly cascade OVER the brass cliff!
+    private func drawCliffFallingTokens(_ ctx: CGContext, state: AgentStageState, time: Double, release: Bool) {
+        guard !fallingTokens.isEmpty else { return }
+        let sortedFalling = fallingTokens.sorted { $0.yDepth < $1.yDepth }
+        for tok in sortedFalling {
+            let geom = screenGeometry(for: tok, pushOffset: 0)
+            let rimCol = release ? popYellow : agentColor(tok.kind)
+            // Sparkling drop trail above falling coin
+            line(ctx, geom.center.x, geom.center.y - geom.ry - 14,
+                 geom.center.x, geom.center.y - geom.ry,
+                 popYellow.copy(alpha: 0.85)!, 3.2)
+            circle(ctx, CGPoint(x: geom.center.x, y: geom.center.y - geom.ry - 6), 3.0, comicWhite)
+
+            if tok.isGoldChip {
+                drawBeveledGoldChip(ctx, center: geom.center, rx: geom.rx, ry: geom.ry,
+                                    thickness: geom.thickness, rimCol: popYellow)
+            } else {
+                drawHeroineMedallionCoin(ctx, center: geom.center, rx: geom.rx, ry: geom.ry,
+                                         thickness: geom.thickness, cardIndex: tok.cardIndex,
+                                         rimColor: rimCol, highlight: true)
+            }
+        }
+    }
+
+    // Draws a thick, cel-shaded 3D-beveled AI Heroine Medallion / Arcade Token with:
+    //   - Extruded metallic cylinder edge + 3D reeding notches
+    //   - Recessed dark enamel ring + 8 golden rivet studs
+    //   - Clipped heroine portrait bust OR crisp AI Company Vector Emblem + Metallic Specular Glint
+    //   - ZERO floating/jittering white integer text!
+    static func drawUnifiedArcadeToken(_ ctx: CGContext, center c: CGPoint, rx: CGFloat, ry: CGFloat,
+                                       thickness h: CGFloat, cardIndex: Int, rimColor: CGColor, highlight: Bool) {
+        let inkBlack   = CGColor(red: 0.035, green: 0.028, blue: 0.055, alpha: 1)
+        let comicWhite = CGColor(red: 0.992, green: 0.982, blue: 0.945, alpha: 1)
+        let popYellow  = CGColor(red: 1.000, green: 0.855, blue: 0.120, alpha: 1)
+        let brassGold  = CGColor(red: 0.890, green: 0.670, blue: 0.220, alpha: 1)
+        let brassDark  = CGColor(red: 0.440, green: 0.285, blue: 0.080, alpha: 1)
+        let brassRim   = CGColor(red: 0.985, green: 0.855, blue: 0.440, alpha: 1)
+
         let card = CrewPassAsset.card(at: cardIndex)
         let brandCol = CGColor(red: card.brandColor.r, green: card.brandColor.g, blue: card.brandColor.b, alpha: 1)
         let activeRim = highlight ? popYellow : rimColor
 
-        // 1. Heavy comic drop shadow on the coin bed
-        let shadowRect = CGRect(x: c.x - rx - 2, y: c.y - ry + h + 3, width: (rx + 2) * 2, height: ry * 2)
-        ctx.setFillColor(inkBlack.copy(alpha: 0.80)!)
+        // 1. Heavy comic drop shadow
+        let shadowRect = CGRect(x: c.x - rx - 2, y: c.y - ry + h + 2.5, width: (rx + 2) * 2, height: ry * 2)
+        ctx.setFillColor(inkBlack.copy(alpha: 0.78)!)
         ctx.fillEllipse(in: shadowRect)
 
         // 2. 3D Extruded Cylinder Side Wall (from y = c.y to c.y + h)
-        let sidePath = CGMutablePath()
-        sidePath.move(to: CGPoint(x: c.x - rx, y: c.y))
-        sidePath.addLine(to: CGPoint(x: c.x - rx, y: c.y + h))
-        sidePath.addArc(center: CGPoint(x: c.x, y: c.y + h), radius: rx, startAngle: .pi, endAngle: 0, clockwise: true)
-        // Use elliptical bottom arc for perspective accuracy
         let botRect = CGRect(x: c.x - rx, y: c.y - ry + h, width: rx * 2, height: ry * 2)
-        ctx.saveGState()
-        ctx.fillEllipse(in: botRect)
-        ctx.restoreGState()
-
         let wallRect = CGRect(x: c.x - rx, y: c.y, width: rx * 2, height: ry + h)
         ctx.saveGState()
         let wallClip = CGMutablePath()
@@ -575,92 +822,170 @@ final class CoinPusherRenderer {
         wallClip.addEllipse(in: botRect)
         ctx.addPath(wallClip)
         ctx.clip()
-        gradient(ctx, wallRect, colors: [brassRim, brassGold, brassDark])
-        // Vertical 3D coin reeding/notches along the cylinder thickness!
-        let notchStep = max(6.0, rx / 5.0)
-        var nx = c.x - rx + notchStep * 0.6
-        while nx < c.x + rx - 3 {
-            line(ctx, nx, c.y, nx, c.y + ry + h, inkBlack.copy(alpha: 0.65)!, 1.6)
-            line(ctx, nx + 1.8, c.y, nx + 1.8, c.y + ry + h, comicWhite.copy(alpha: 0.45)!, 1.0)
+        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                              colors: [brassRim, brassGold, brassDark] as CFArray, locations: nil) {
+            ctx.drawLinearGradient(g, start: CGPoint(x: wallRect.minX, y: wallRect.minY),
+                                   end: CGPoint(x: wallRect.maxX, y: wallRect.minY),
+                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        // Vertical 3D coin reeding/notches along the cylinder thickness
+        let notchStep = max(5.0, rx / 5.2)
+        var nx = c.x - rx + notchStep * 0.55
+        while nx < c.x + rx - 2.5 {
+            Draw.line(ctx, from: CGPoint(x: nx, y: c.y), to: CGPoint(x: nx, y: c.y + ry + h),
+                      color: inkBlack.copy(alpha: 0.65)!, width: 1.5)
+            Draw.line(ctx, from: CGPoint(x: nx + 1.6, y: c.y), to: CGPoint(x: nx + 1.6, y: c.y + ry + h),
+                      color: comicWhite.copy(alpha: 0.42)!, width: 0.9)
             nx += notchStep
         }
         ctx.restoreGState()
 
         ctx.setStrokeColor(inkBlack)
-        ctx.setLineWidth(2.8)
+        ctx.setLineWidth(2.6)
         ctx.strokeEllipse(in: botRect)
-        line(ctx, c.x - rx, c.y, c.x - rx, c.y + h, inkBlack, 2.8)
-        line(ctx, c.x + rx, c.y, c.x + rx, c.y + h, inkBlack, 2.8)
+        Draw.line(ctx, from: CGPoint(x: c.x - rx, y: c.y), to: CGPoint(x: c.x - rx, y: c.y + h), color: inkBlack, width: 2.6)
+        Draw.line(ctx, from: CGPoint(x: c.x + rx, y: c.y), to: CGPoint(x: c.x + rx, y: c.y + h), color: inkBlack, width: 2.6)
 
-        // 3. Top Beveled Medallion Face (Ellipse centered at `c` with semi-axes `rx`, `ry`)
+        // 3. Top Beveled Medallion Rim (Ellipse centered at `c` with semi-axes `rx`, `ry`)
         let topRect = CGRect(x: c.x - rx, y: c.y - ry, width: rx * 2, height: ry * 2)
         ctx.saveGState()
         ctx.addEllipse(in: topRect)
         ctx.clip()
-        gradient(ctx, topRect, colors: [activeRim, brandCol, brassDark])
-        // Casino chip radial stripes around the rim
+        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                              colors: [ brassRim, activeRim, brassGold, brassDark ] as CFArray, locations: nil) {
+            ctx.drawLinearGradient(g, start: CGPoint(x: topRect.minX, y: topRect.minY),
+                                   end: CGPoint(x: topRect.maxX, y: topRect.maxY),
+                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        // 8 embossed golden arcade token lugs/studs around the outer bevel (replaces floating text!)
         for s in 0..<8 {
-            let a = Double(s) * .pi / 4.0 + 0.2
-            let p1 = CGPoint(x: c.x + CGFloat(cos(a)) * (rx * 0.70), y: c.y + CGFloat(sin(a)) * (ry * 0.70))
-            let p2 = CGPoint(x: c.x + CGFloat(cos(a)) * (rx * 1.02), y: c.y + CGFloat(sin(a)) * (ry * 1.02))
-            line(ctx, p1.x, p1.y, p2.x, p2.y, comicWhite.copy(alpha: 0.80)!, max(2.5, rx * 0.09))
+            let a = Double(s) * .pi / 4.0 + 0.39
+            let p1 = CGPoint(x: c.x + CGFloat(cos(a)) * (rx * 0.76), y: c.y + CGFloat(sin(a)) * (ry * 0.76))
+            let p2 = CGPoint(x: c.x + CGFloat(cos(a)) * (rx * 0.98), y: c.y + CGFloat(sin(a)) * (ry * 0.98))
+            Draw.line(ctx, from: p1, to: p2, color: inkBlack.copy(alpha: 0.55)!, width: max(3.0, rx * 0.11))
+            Draw.line(ctx, from: p1, to: p2, color: comicWhite.copy(alpha: 0.82)!, width: max(1.8, rx * 0.07))
         }
         ctx.restoreGState()
 
         ctx.setStrokeColor(inkBlack)
-        ctx.setLineWidth(2.8)
+        ctx.setLineWidth(2.6)
         ctx.strokeEllipse(in: topRect)
 
-        // 4. Inner Recessed Heroine Portrait Thumbnail + Code Badge
-        let inRx = rx * 0.74
-        let inRy = ry * 0.74
+        // 4. Inner Recessed Heroine Medallion Portrait + Embossed Golden AI Emblem Crest
+        let inRx = rx * 0.72
+        let inRy = ry * 0.72
         let inRect = CGRect(x: c.x - inRx, y: c.y - inRy, width: inRx * 2, height: inRy * 2)
         ctx.saveGState()
         ctx.addEllipse(in: inRect)
         ctx.clip()
-        fill(ctx, inRect, radius: 0, color: inkBlack)
-        // Draw upper face/bust of the heroine card inside the medallion!
-        let portraitRect = CGRect(x: c.x - inRx, y: c.y - inRy * 1.15, width: inRx * 2, height: inRy * 2.8)
-        drawCGImage(ctx, card.image, in: portraitRect)
-        // Subtle bottom dark vignette so the code ribbon is super crisp
-        gradient(ctx, CGRect(x: inRect.minX, y: c.y, width: inRect.width, height: inRy),
-                 colors: [inkBlack.copy(alpha: 0.0)!, inkBlack.copy(alpha: 0.85)!])
+        ctx.setFillColor(inkBlack)
+        ctx.fill(inRect)
+
+        if rx >= 24 && ry >= 11 {
+            // Draw upper bust of the AI heroine card inside the recessed medallion!
+            let portraitRect = CGRect(x: c.x - inRx, y: c.y - inRy * 1.15, width: inRx * 2, height: inRy * 2.75)
+            ctx.saveGState()
+            ctx.translateBy(x: portraitRect.minX, y: portraitRect.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(card.image, in: CGRect(x: 0, y: 0, width: portraitRect.width, height: portraitRect.height))
+            ctx.restoreGState()
+        } else {
+            // For compact/foreshortened coins (like falling in glass chutes or inserting into coin slot):
+            // draw an embossed golden AI company star emblem in the recessed center!
+            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                  colors: [brandCol, inkBlack] as CFArray, locations: nil) {
+                ctx.drawLinearGradient(g, start: CGPoint(x: inRect.minX, y: inRect.minY),
+                                       end: CGPoint(x: inRect.minX, y: inRect.maxY), options: [])
+            }
+            let starPath = CGMutablePath()
+            for i in 0..<8 {
+                let a = Double(i) * .pi / 4.0
+                let radX = (i % 2 == 0) ? inRx * 0.72 : inRx * 0.28
+                let radY = (i % 2 == 0) ? inRy * 0.72 : inRy * 0.28
+                let pt = CGPoint(x: c.x + CGFloat(cos(a)) * radX, y: c.y + CGFloat(sin(a)) * radY)
+                if i == 0 { starPath.move(to: pt) } else { starPath.addLine(to: pt) }
+            }
+            starPath.closeSubpath()
+            ctx.setFillColor(popYellow)
+            ctx.addPath(starPath); ctx.fillPath()
+            ctx.setStrokeColor(inkBlack); ctx.setLineWidth(1.4)
+            ctx.addPath(starPath); ctx.strokePath()
+        }
+
+        // Diagonal cel-shaded metallic specular sheen across the top-left of the medallion face
+        let sheen = CGMutablePath()
+        sheen.move(to: CGPoint(x: c.x - inRx * 0.85, y: c.y - inRy * 0.20))
+        sheen.addLine(to: CGPoint(x: c.x - inRx * 0.15, y: c.y - inRy * 0.95))
+        sheen.addLine(to: CGPoint(x: c.x + inRx * 0.20, y: c.y - inRy * 0.85))
+        sheen.addLine(to: CGPoint(x: c.x - inRx * 0.65, y: c.y + inRy * 0.15))
+        sheen.closeSubpath()
+        ctx.setFillColor(comicWhite.copy(alpha: 0.30)!)
+        ctx.addPath(sheen); ctx.fillPath()
         ctx.restoreGState()
 
+        // Crisp inner bevel ring + bottom brand gem stud (no jittering text!)
         ctx.setStrokeColor(highlight ? comicWhite : brassRim)
-        ctx.setLineWidth(highlight ? 2.6 : 1.8)
+        ctx.setLineWidth(highlight ? 2.5 : 1.8)
         ctx.strokeEllipse(in: inRect)
 
-        // Crisp Heroine Code Label ("GM", "CL", "GPT", "DS", "QW", "KM", "GLM", "GK", "DB")
-        if rx >= 26 {
-            let fontSz = max(9.5, min(14.5, ry * 0.48))
-            let label = rx >= 44 ? "\(card.code)·\(card.name.prefix(2))" : card.code
-            Draw.centeredText(ctx, label, cx: Int(c.x + 1), y: Int(c.y + inRy * 0.12 + 1),
-                              font: .monospacedSystemFont(ofSize: fontSz, weight: .bold), color: inkBlack)
-            Draw.centeredText(ctx, label, cx: Int(c.x), y: Int(c.y + inRy * 0.12),
-                              font: .monospacedSystemFont(ofSize: fontSz, weight: .bold),
-                              color: highlight ? popYellow : comicWhite)
+        if rx >= 30 {
+            // Small embossed golden brand gem at the bottom rim of the medallion
+            let gemPt = CGPoint(x: c.x, y: c.y + inRy * 0.88)
+            let gemR = max(3.2, min(5.5, ry * 0.20))
+            ctx.setFillColor(inkBlack)
+            ctx.fillEllipse(in: CGRect(x: gemPt.x - gemR - 1.2, y: gemPt.y - gemR * 0.75 - 1.2, width: (gemR + 1.2) * 2, height: (gemR * 0.75 + 1.2) * 2))
+            ctx.setFillColor(highlight ? popYellow : brandCol)
+            ctx.fillEllipse(in: CGRect(x: gemPt.x - gemR, y: gemPt.y - gemR * 0.75, width: gemR * 2, height: gemR * 1.5))
+            ctx.setFillColor(comicWhite)
+            ctx.fillEllipse(in: CGRect(x: gemPt.x - gemR * 0.35, y: gemPt.y - gemR * 0.35, width: gemR * 0.7, height: gemR * 0.5))
         }
     }
 
-    // Smaller beveled golden arcade token coin for bed density
+    private func drawHeroineMedallionCoin(_ ctx: CGContext, center c: CGPoint, rx: CGFloat, ry: CGFloat,
+                                          thickness h: CGFloat, cardIndex: Int, rimColor: CGColor, highlight: Bool) {
+        Self.drawUnifiedArcadeToken(ctx, center: c, rx: rx, ry: ry, thickness: h,
+                                    cardIndex: cardIndex, rimColor: rimColor, highlight: highlight)
+    }
+
+    // Beveled golden arcade token coin with embossed star crest & milled edge notches
     private func drawBeveledGoldChip(_ ctx: CGContext, center c: CGPoint, rx: CGFloat, ry: CGFloat,
                                      thickness h: CGFloat, rimCol: CGColor) {
+        let shadowRect = CGRect(x: c.x - rx - 1.5, y: c.y - ry + h + 2, width: (rx + 1.5) * 2, height: ry * 2)
+        ctx.setFillColor(inkBlack.copy(alpha: 0.72)!)
+        ctx.fillEllipse(in: shadowRect)
+
         let botRect = CGRect(x: c.x - rx, y: c.y - ry + h, width: rx * 2, height: ry * 2)
         ctx.setFillColor(brassDark)
         ctx.fillEllipse(in: botRect)
-        ctx.setStrokeColor(inkBlack); ctx.setLineWidth(2.0)
+        ctx.setStrokeColor(inkBlack); ctx.setLineWidth(2.2)
         ctx.strokeEllipse(in: botRect)
 
         let topRect = CGRect(x: c.x - rx, y: c.y - ry, width: rx * 2, height: ry * 2)
         ctx.saveGState()
         ctx.addEllipse(in: topRect); ctx.clip()
-        gradient(ctx, topRect, colors: [rimCol, brassGold, brassDark])
+        gradient(ctx, topRect, colors: [brassRim, rimCol, brassGold, brassDark])
         ctx.restoreGState()
-        ctx.setStrokeColor(inkBlack); ctx.setLineWidth(2.0)
+        ctx.setStrokeColor(inkBlack); ctx.setLineWidth(2.2)
         ctx.strokeEllipse(in: topRect)
-        ctx.setStrokeColor(comicWhite.copy(alpha: 0.65)!); ctx.setLineWidth(1.2)
-        ctx.strokeEllipse(in: topRect.insetBy(dx: 3.5, dy: 2.0))
+
+        let inRect = topRect.insetBy(dx: rx * 0.26, dy: ry * 0.26)
+        ctx.setFillColor(brassDark.copy(alpha: 0.55)!)
+        ctx.fillEllipse(in: inRect)
+        ctx.setStrokeColor(brassRim.copy(alpha: 0.85)!); ctx.setLineWidth(1.4)
+        ctx.strokeEllipse(in: inRect)
+
+        // Embossed 4-point golden star inside the gold token
+        let star = CGMutablePath()
+        for i in 0..<8 {
+            let a = Double(i) * .pi / 4.0
+            let sx = (i % 2 == 0) ? rx * 0.45 : rx * 0.16
+            let sy = (i % 2 == 0) ? ry * 0.45 : ry * 0.16
+            let pt = CGPoint(x: c.x + CGFloat(cos(a)) * sx, y: c.y + CGFloat(sin(a)) * sy)
+            if i == 0 { star.move(to: pt) } else { star.addLine(to: pt) }
+        }
+        star.closeSubpath()
+        ctx.setFillColor(brassRim); ctx.addPath(star); ctx.fillPath()
+        ctx.setStrokeColor(inkBlack.copy(alpha: 0.70)!); ctx.setLineWidth(1.1); ctx.addPath(star); ctx.strokePath()
     }
 
     // Faceted cel-shaded neon diamond gem sitting among the coins
@@ -746,17 +1071,15 @@ final class CoinPusherRenderer {
         // 4. Crisp 5-Digit `Total Win` Digital LED Counter (`x: 1620..1860, y: 295..395`)
         //    Slightly rotated (+6.5 deg) to match the perspective angle of the right scoreboard frame!
         let comboTarget = comboWinScore(for: state.activeCombo)
-        let baseScore = state.eruptions * 15_000 + state.energy * 650
+        let baseScore = state.eruptions * 15_000 + state.totalObservedCalls * 350 + droppedTotalCount * 500
         let liveWin: Int
         if release {
             let p = min(1.0, state.phaseTime / 1.7)
-            liveWin = baseScore + Int(Double(comboTarget) * p) + Int(time * 950) % 100
+            liveWin = baseScore + Int(Double(comboTarget) * p)
         } else if state.phase == .cooling {
             liveWin = baseScore + comboTarget
-        } else if working {
-            liveWin = baseScore + Int(time * 85) % 650
         } else {
-            liveWin = max(12_850, baseScore)
+            liveWin = max(1_000, baseScore)
         }
         let winStr = String(format: "%05d", min(99_999, liveWin))
 
@@ -862,16 +1185,18 @@ final class CoinPusherRenderer {
             fill(ctx, seg, radius: 1.8, color: lit ? (release ? popYellow : agentColor(src)) : panelDark)
         }
 
-        // 2. Left Action Plaque over lower-left signage (`x: 18, y: 312, w: 280, h: 34`)
-        let workingCount = agents.filter(\.isWorking).count
+        // 2. Left Action Plaque over lower-left signage (`x: 18, y: 312, w: 292, h: 32`)
+        let recentCall = state.pulseAt.values.contains { time - $0 < 0.90 }
         let statusStr = release
-            ? "🔥 全屏金币喷泉 · \(combo.multiplier)!"
-            : (workingCount > 0 ? "🪙 \(workingCount) 个 Agent 正在投币推进!" : "🪙 9 位 AI 同事奖章已在推币台就位")
+            ? "🔥 全屏喷泉 · 台面 \(bedTokens.count) 枚 · 落袋 \(droppedTotalCount)!"
+            : (recentCall
+                ? "🪙 刚投入[\(state.lastToolCategory.label)] · 台面堆积 \(bedTokens.count) 枚!"
+                : "🪙 台面堆积 \(bedTokens.count) 枚 · 累计推落 \(droppedTotalCount) 枚")
         chamferPlaque(ctx, CGRect(x: 18, y: 312, width: 292, height: 32),
                       text: statusStr,
                       fillCol: inkBlack,
-                      borderCol: release ? popYellow : popCyan,
-                      textCol: release ? popYellow : comicWhite, size: 12.0)
+                      borderCol: (release || recentCall) ? popYellow : popCyan,
+                      textCol: (release || recentCall) ? popYellow : comicWhite, size: 11.5)
 
         // 3. Center Stage Combo / Fever Roulette Banner right below the backstage wheel (`x: 744, y: 234, w: 440, h: 28`)
         let wheelBanner = CGRect(x: 744, y: 234, width: 440, height: 28)
