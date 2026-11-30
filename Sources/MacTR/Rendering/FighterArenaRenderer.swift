@@ -21,8 +21,57 @@ final class FighterArenaRenderer {
     private var lastAnimTime: Double = 0.0
     // Track recent tool action category for dynamic attack choreography
     private var lastObservedEnergy: Int = 0
+    private var lastObservedTotalCalls: Int = 0
     private var lastAttackTime: Double = -10.0
     private var lastAttackCategory: AgentToolCategory = .run
+
+    // Dynamic Multi-Pose & Continuous Combo Choreography State
+    private enum HeroinePose {
+        case idleGuard
+        case katanaSlashLunge
+        case plasmaCannonBlast
+    }
+
+    private struct DamagePopup {
+        var x: CGFloat
+        var y: CGFloat
+        var vx: CGFloat
+        var vy: CGFloat
+        var text: String
+        var isCritical: Bool
+        var colorKind: Int
+        var age: Double = 0.0
+        let duration: Double = 0.88
+    }
+
+    private struct ArmorShard {
+        var x: CGFloat
+        var y: CGFloat
+        var vx: CGFloat
+        var vy: CGFloat
+        var angle: Double
+        var spin: Double
+        var size: CGFloat
+        var isGlowingCore: Bool
+        var age: Double = 0.0
+        let duration: Double = 0.72
+    }
+
+    private struct CommandInputLog {
+        var motion: String
+        var button: String
+        var moveName: String
+        var colorKind: Int
+        var spawnTime: Double
+    }
+
+    private var damagePopups: [DamagePopup] = []
+    private var armorShards: [ArmorShard] = []
+    private var commandLogs: [CommandInputLog] = []
+    private var autoComboCooldown: Double = 0.0
+    private var comboStepIndex: Int = 0
+    private var activeStrikerAge: Double = 99.0
+    private var activeStrikerCardIndex: Int = 1
 
     private let inkBlack   = CGColor(red: 0.030, green: 0.025, blue: 0.050, alpha: 1)
     private let panelDark  = CGColor(red: 0.065, green: 0.055, blue: 0.115, alpha: 1)
@@ -63,21 +112,58 @@ final class FighterArenaRenderer {
             lastAttackCategory = state.stopTargets.last ?? .run
         }
 
-        if state.energy != lastObservedEnergy {
-            if state.energy > lastObservedEnergy {
-                lastAttackTime = t
-            }
-            lastObservedEnergy = state.energy
-        }
-        let attackAge = min(latestPulseAge, max(0.0, t - lastAttackTime))
-        let isAttacking = (!reducedMotion && attackAge < 0.65) || critical || release
-
         // Determine active P1 Heroine from CrewPassAsset.cards (all 9 heroines!)
         let activeHeroineIdx = resolveActiveHeroineIndex(agents: agents, state: state)
         let heroineCard = CrewPassAsset.card(at: activeHeroineIdx)
         let brandCol = CGColor(red: heroineCard.brandColor.r,
                                green: heroineCard.brandColor.g,
                                blue: heroineCard.brandColor.b, alpha: 1)
+
+        // Trigger attack choreography on real tool calls OR continuous rhythmic combos while AI is working!
+        let realToolFired = (state.totalObservedCalls > lastObservedTotalCalls) || (state.energy > lastObservedEnergy)
+        if state.totalObservedCalls != lastObservedTotalCalls {
+            lastObservedTotalCalls = state.totalObservedCalls
+        }
+        if state.energy != lastObservedEnergy {
+            lastObservedEnergy = state.energy
+        }
+
+        let cycleCategories: [AgentToolCategory] = [.edit, .read, .run, .search, .edit]
+        if realToolFired {
+            let variedCat: AgentToolCategory = (comboStepIndex % 3 == 1 && lastAttackCategory == .run) ? .edit : lastAttackCategory
+            lastAttackCategory = variedCat
+            triggerComboStrike(at: t, category: variedCat, activeHeroineIdx: activeHeroineIdx,
+                               energy: state.energy, isRealTool: true, release: release, critical: critical)
+            autoComboCooldown = 0.88
+        } else if !reducedMotion && (working || demo || critical || release) {
+            autoComboCooldown -= dt
+            if autoComboCooldown <= 0 {
+                let effectiveCat = cycleCategories[comboStepIndex % cycleCategories.count]
+                lastAttackCategory = effectiveCat
+                triggerComboStrike(at: t, category: effectiveCat, activeHeroineIdx: activeHeroineIdx,
+                                   energy: max(1, state.energy), isRealTool: false, release: release, critical: critical)
+                autoComboCooldown = release ? 0.36 : (critical ? 0.56 : 0.88)
+            }
+        }
+
+        updateCombatParticles(dt: dt, time: t)
+
+        let attackAge = min(latestPulseAge, max(0.0, t - lastAttackTime))
+        let isAttacking = (!reducedMotion && attackAge < 0.46) || release
+        let bossIsHitStun = (!reducedMotion && (attackAge < 0.36 || activeStrikerAge < 0.46)) || release
+
+        // Select P1 Heroine Pose dynamically:
+        //   · `.idleGuard`         : Breathing martial-arts guard stance when idle or between combo beats
+        //   · `.katanaSlashLunge`  : High-speed forward dash with glowing neon katana slash on EDIT / READ / SEARCH melee beats
+        //   · `.plasmaCannonBlast` : Heavy outstretched gauntlet stance when firing RUN plasma cannon or 20/20 MAX OVERDRIVE!
+        let currentPose: HeroinePose
+        if release || (!reducedMotion && attackAge < 0.44 && (lastAttackCategory == .run || lastAttackCategory == .unknown)) {
+            currentPose = .plasmaCannonBlast
+        } else if !reducedMotion && attackAge < 0.46 {
+            currentPose = .katanaSlashLunge
+        } else {
+            currentPose = .idleGuard
+        }
 
         // Compute P2 Boss HP (depletes 100% -> 0% as state.energy climbs 0 -> 20)
         let targetBossHP: Double
@@ -110,30 +196,38 @@ final class FighterArenaRenderer {
         drawArenaFloorAuras(ctx, time: t, heroineCard: heroineCard, brandCol: brandCol,
                             attackAge: attackAge, critical: critical, release: release, reducedMotion: reducedMotion)
 
-        // 3. Right P2 Boss `GIGA-BUG.EXE` with Recoil Knockback, Hit Flash & Floating Error Monitors
+        // 3. Right P2 Boss `GIGA-BUG.EXE` with Recoil Knockback, Hit-Stun Pose Switching & Armor Shards
         let bossRecoilX: CGFloat
         if release && !reducedMotion {
-            bossRecoilX = CGFloat(18.0 + sin(t * 58.0) * 10.0)
-        } else if !reducedMotion && attackAge < 0.35 {
-            let decay = max(0.0, 1.0 - attackAge / 0.35)
-            bossRecoilX = CGFloat(decay * 22.0 + sin(t * 65.0) * decay * 6.0)
+            bossRecoilX = CGFloat(24.0 + sin(t * 58.0) * 12.0)
+        } else if !reducedMotion && attackAge < 0.42 {
+            let decay = max(0.0, 1.0 - attackAge / 0.42)
+            bossRecoilX = CGFloat(decay * 28.0 + sin(t * 65.0) * decay * 8.0)
         } else {
             bossRecoilX = 0
         }
         drawBossFighter(ctx, state: state, time: t, recoilX: bossRecoilX,
-                        attackAge: attackAge, release: release, reducedMotion: reducedMotion)
+                        attackAge: attackAge, isHitStun: bossIsHitStun,
+                        release: release, reducedMotion: reducedMotion)
 
-        // 4. Left P1 AI Heroine Fighter + Exosuit Aura + Active Crew Card Support Badge
+        // 4. Left P1 AI Heroine Fighter + Multi-Pose Sprite Switching + Active Crew Card Support Badge
         drawHeroineFighter(ctx, heroineIndex: activeHeroineIdx, heroineCard: heroineCard, brandCol: brandCol,
-                           state: state, time: t, attackCategory: lastAttackCategory,
+                           pose: currentPose, state: state, time: t, attackCategory: lastAttackCategory,
                            attackAge: attackAge, critical: critical, release: release, reducedMotion: reducedMotion)
 
         // 5. Real-Time Tool Call Attack Choreography (Dash / Edit Multi-Slash / Run Plasma Wave / MAX OVERDRIVE Finisher)
         drawRealtimeAttackEffects(ctx, heroineCard: heroineCard, brandCol: brandCol,
-                                  state: state, time: t, category: lastAttackCategory,
+                                  pose: currentPose, state: state, time: t, category: lastAttackCategory,
                                   attackAge: attackAge, isAttacking: isAttacking,
                                   bossRecoilX: bossRecoilX, critical: critical,
                                   release: release, cooling: cooling, reducedMotion: reducedMotion)
+
+        // 5B. Tag-Team 9-Heroine Striker Assist Call-In & Flying Damage Popups / Shattered Boss Armor Shards
+        drawStrikerAssistAndCombatParticles(ctx, time: t, bossRecoilX: bossRecoilX,
+                                            release: release, reducedMotion: reducedMotion)
+
+        // 5C. Arcade Fighting Game Scrolling Command Input Stream (`↓ ↘ → + 🅰`)
+        drawCommandInputStream(ctx, time: t, brandCol: brandCol)
 
         // 6. Sandwich-Composited Top Arcade Health Bar & Timer HUD Frame + Chamfered Name Plaques
         drawTopArcadeHUD(ctx, heroineIndex: activeHeroineIdx, heroineCard: heroineCard, brandCol: brandCol,
@@ -247,99 +341,128 @@ final class FighterArenaRenderer {
         ctx.restoreGState()
     }
 
-    // MARK: - 3. Right P2 Boss `GIGA-BUG.EXE`
+    // MARK: - 3. Right P2 Boss `GIGA-BUG.EXE` (Dynamic Menacing Pose vs Hit-Stun Recoil Pose!)
 
     private func drawBossFighter(_ ctx: CGContext, state: AgentStageState, time: Double,
-                                 recoilX: CGFloat, attackAge: Double,
+                                 recoilX: CGFloat, attackAge: Double, isHitStun: Bool,
                                  release: Bool, reducedMotion: Bool) {
         let breathY = reducedMotion ? 0.0 : CGFloat(sin(time * 4.2) * 5.5)
         let lurchX  = reducedMotion ? 0.0 : CGFloat(cos(time * 2.8) * 4.0)
-        let shakeY  = (release && !reducedMotion) ? CGFloat(cos(time * 62.0) * 7.0) : 0.0
+        let shakeY  = (isHitStun && !reducedMotion) ? CGFloat(cos(time * 68.0) * (release ? 8.5 : 5.5)) : 0.0
 
-        // Boss sprite bounding box (~520 × 372 on the right side of the arena)
+        // Boss sprite bounding box (~516 × 368 on the right side of the arena)
         let bossRect = CGRect(x: 1255 + lurchX + recoilX,
                               y: 88 + breathY + shakeY,
                               width: 516,
                               height: 368)
 
-        // Crimson glitch shadow ghost behind Boss when taking damage or during K.O. eruption
-        if !reducedMotion && (attackAge < 0.30 || release) {
+        let activeBossImg = isHitStun ? FighterArenaAsset.bossHitStunSprite : FighterArenaAsset.bossSprite
+
+        // Crimson glitch afterimage ghost behind Boss when taking damage or during K.O. eruption
+        if !reducedMotion && (isHitStun || release) {
             ctx.saveGState()
-            ctx.setAlpha(release ? 0.55 : 0.38)
-            drawCGImage(ctx, FighterArenaAsset.bossSprite, in: bossRect.offsetBy(dx: 14, dy: -4))
+            ctx.setAlpha(release ? 0.58 : 0.42)
+            drawCGImage(ctx, activeBossImg, in: bossRect.offsetBy(dx: 18, dy: -6))
             ctx.restoreGState()
         }
 
-        // Main Boss Sprite (`GIGA-BUG.EXE`)
-        drawCGImage(ctx, FighterArenaAsset.bossSprite, in: bossRect)
+        // Main Boss Sprite (`GIGA-BUG.EXE` — switches to dramatic chest-exploding Hit-Stun sprite on impact!)
+        drawCGImage(ctx, activeBossImg, in: bossRect)
 
-        // Glowing red mechanical eye flare & warning CRT scanlines on Boss
-        let eyePt = CGPoint(x: bossRect.minX + 142, y: bossRect.minY + 148)
-        let eyePulse = reducedMotion ? 1.0 : (0.7 + 0.3 * sin(time * 16.0))
-        circle(ctx, eyePt, CGFloat(16.0 * eyePulse), popRed.copy(alpha: 0.45)!)
-        circle(ctx, eyePt, CGFloat(6.0 * eyePulse), comicWhite)
+        // Glowing red mechanical eye flare & chest core spark burst when in Hit-Stun
+        if isHitStun {
+            let corePt = CGPoint(x: bossRect.midX - 18, y: bossRect.midY + 6)
+            let sparkPulse = reducedMotion ? 1.0 : (0.75 + 0.35 * sin(time * 38.0))
+            circle(ctx, corePt, CGFloat(38.0 * sparkPulse), popRed.copy(alpha: 0.34)!)
+            circle(ctx, corePt, CGFloat(18.0 * sparkPulse), popYellow.copy(alpha: 0.72)!)
+            circle(ctx, corePt, CGFloat(8.0 * sparkPulse), comicWhite)
+        } else {
+            let eyePt = CGPoint(x: bossRect.minX + 142, y: bossRect.minY + 148)
+            let eyePulse = reducedMotion ? 1.0 : (0.7 + 0.3 * sin(time * 16.0))
+            circle(ctx, eyePt, CGFloat(16.0 * eyePulse), popRed.copy(alpha: 0.45)!)
+            circle(ctx, eyePt, CGFloat(6.0 * eyePulse), comicWhite)
+        }
 
         // Chamfered Boss Status Tag floating near Boss lower chassis
-        let bugTagRect = CGRect(x: bossRect.maxX - 224, y: bossRect.maxY - 68, width: 204, height: 26)
-        let bugText = release ? "⚠ FATAL EXCEPTION · K.O.!" : (state.phase == .critical ? "⚠ CORE MELTDOWN · 95%" : "⚠ GIGA-BUG.EXE · ACTIVE")
+        let bugTagRect = CGRect(x: bossRect.maxX - 234, y: bossRect.maxY - 68, width: 214, height: 26)
+        let bugText = release ? "⚠ FATAL EXCEPTION · K.O.!" : (isHitStun ? "💥 ARMOR BREACH · HIT STUN!" : (state.phase == .critical ? "⚠ CORE MELTDOWN · 95%" : "⚠ GIGA-BUG.EXE · ACTIVE"))
         chamferPlaque(ctx, bugTagRect, text: bugText,
                       fillCol: inkBlack.copy(alpha: 0.92)!,
-                      borderCol: release ? popYellow : popRed,
-                      textCol: release ? popYellow : popRed, size: 10.5)
+                      borderCol: (release || isHitStun) ? popYellow : popRed,
+                      textCol: (release || isHitStun) ? popYellow : popRed, size: 10.5)
     }
 
-    // MARK: - 4. Left P1 AI Heroine Fighter & 9-Heroine Card Integration
+    // MARK: - 4. Left P1 AI Heroine Fighter & Multi-Pose Choreography (`Idle Guard` / `Katana Slash Lunge` / `Plasma Cannon`)
 
     private func drawHeroineFighter(_ ctx: CGContext, heroineIndex: Int, heroineCard: CrewPassAsset.Card,
-                                    brandCol: CGColor, state: AgentStageState, time: Double,
+                                    brandCol: CGColor, pose: HeroinePose, state: AgentStageState, time: Double,
                                     attackCategory: AgentToolCategory, attackAge: Double,
                                     critical: Bool, release: Bool, reducedMotion: Bool) {
-        let bobY = reducedMotion ? 0.0 : CGFloat(sin(time * 5.8) * 5.0)
-        // Forward dash when Read / Search / Edit fires
+        let bobY = reducedMotion ? 0.0 : CGFloat(sin(time * 6.4) * 5.5)
+
+        // Dynamic Fighting Game Lunge Across the Stage!
+        // When `pose == .katanaSlashLunge`, P1 lunges deep across the arena right up to the Boss (`x: 185 -> 845`)!
         let dashOffset: CGFloat
-        if !reducedMotion && attackAge < 0.42 {
-            let u = 1.0 - attackAge / 0.42
-            switch attackCategory {
-            case .read, .search:
-                dashOffset = CGFloat(sin(u * .pi) * 95.0)
-            case .edit:
-                dashOffset = CGFloat(sin(u * .pi) * 125.0)
-            case .run, .unknown:
-                dashOffset = CGFloat(sin(u * .pi) * 24.0)
+        if !reducedMotion && pose == .katanaSlashLunge && attackAge < 0.48 {
+            let u = min(1.0, max(0.0, attackAge / 0.48))
+            // Fast snap-in lunge (peaks at u=0.32), holds briefly for Hit-Stop, then springs back!
+            let lungeCurve: Double
+            if u < 0.28 {
+                lungeCurve = sin((u / 0.28) * (.pi * 0.5))
+            } else if u < 0.52 {
+                lungeCurve = 1.0
+            } else {
+                lungeCurve = cos(((u - 0.52) / 0.48) * (.pi * 0.5))
             }
+            let maxReach: Double = (attackCategory == .edit) ? 670.0 : 540.0
+            dashOffset = CGFloat(lungeCurve * maxReach)
+        } else if !reducedMotion && pose == .plasmaCannonBlast && attackAge < 0.42 {
+            let u = 1.0 - attackAge / 0.42
+            dashOffset = CGFloat(sin(u * .pi) * 32.0)
         } else {
             dashOffset = 0
         }
 
-        let heroRect = CGRect(x: 142 + dashOffset,
-                              y: 94 + bobY,
-                              width: 374,
-                              height: 356)
+        // Select sprite & aspect-matched bounding box for current pose
+        let activeHeroSprite: CGImage
+        let heroRect: CGRect
+        switch pose {
+        case .idleGuard:
+            activeHeroSprite = FighterArenaAsset.heroineIdleSprite
+            heroRect = CGRect(x: 176 + dashOffset, y: 92 + bobY, width: 302, height: 360)
+        case .katanaSlashLunge:
+            activeHeroSprite = FighterArenaAsset.heroineSlashSprite
+            heroRect = CGRect(x: 162 + dashOffset, y: 96 + bobY * 0.4, width: 476, height: 344)
+        case .plasmaCannonBlast:
+            activeHeroSprite = FighterArenaAsset.heroineSprite
+            heroRect = CGRect(x: 148 + dashOffset, y: 94 + bobY * 0.5, width: 374, height: 356)
+        }
 
-        // Afterimage ghost trails when dashing (Read / Search / Edit) or in Critical / Overdrive!
-        if !reducedMotion && (dashOffset > 8 || critical || release) {
-            for g in (1...3).reversed() {
-                let trailX = heroRect.minX - CGFloat(g) * (dashOffset > 8 ? 28.0 : 14.0)
-                let trailRect = CGRect(x: trailX, y: heroRect.minY, width: heroRect.width, height: heroRect.height)
+        // Sandevistan-style neon afterimage ghost trails when dashing across the stage or in Overdrive!
+        if !reducedMotion && (dashOffset > 18 || critical || release) {
+            let ghostCount = dashOffset > 120 ? 4 : 3
+            for g in (1...ghostCount).reversed() {
+                let stepX = dashOffset > 120 ? (dashOffset * CGFloat(g) / CGFloat(ghostCount + 1)) : (CGFloat(g) * 22.0)
+                let trailRect = CGRect(x: heroRect.minX - stepX, y: heroRect.minY,
+                                       width: heroRect.width, height: heroRect.height)
                 ctx.saveGState()
-                ctx.setAlpha(CGFloat(0.28 / Double(g)))
-                drawCGImage(ctx, FighterArenaAsset.heroineSprite, in: trailRect)
+                ctx.setAlpha(CGFloat(0.32 / Double(g)))
+                drawCGImage(ctx, activeHeroSprite, in: trailRect)
                 ctx.restoreGState()
             }
         }
 
         // Brand-colored Cyber Battle Aura behind the P1 Heroine
-        let auraCenter = CGPoint(x: heroRect.midX - 12, y: heroRect.midY + 10)
-        let auraR = CGFloat(135.0 + (reducedMotion ? 0 : sin(time * 12.0) * 10.0))
+        let auraCenter = CGPoint(x: heroRect.midX - 16, y: heroRect.midY + 14)
+        let auraR = CGFloat(132.0 + (reducedMotion ? 0 : sin(time * 12.0) * 10.0))
         circle(ctx, auraCenter, auraR, brandCol.copy(alpha: release ? 0.34 : (critical ? 0.24 : 0.14))!)
 
-        // Draw the P1 Cyber-Neko Fighter Sprite
-        drawCGImage(ctx, FighterArenaAsset.heroineSprite, in: heroRect)
+        // Draw the Active Multi-Pose P1 Cyber-Neko Fighter Sprite
+        drawCGImage(ctx, activeHeroSprite, in: heroRect)
 
-        // Active CrewPass Heroine Card Holo-Assist Frame floating beside P1's shoulder (x: 18..134, y: 184..342)
-        // Shows the full crisp artwork of whichever of the 9 AI Heroines is currently fighting!
-        let cardFloatY = reducedMotion ? 0.0 : CGFloat(cos(time * 4.6) * 4.0)
-        let assistRect = CGRect(x: 20, y: 188 + cardFloatY, width: 112, height: 146)
+        // Active CrewPass Heroine Card Holo-Assist Frame floating on the left side (x: 20, y: 178..314)
+        let cardFloatY = reducedMotion ? 0.0 : CGFloat(cos(time * 4.6) * 3.5)
+        let assistRect = CGRect(x: 20, y: 176 + cardFloatY, width: 102, height: 132)
         let shadowRect = assistRect.offsetBy(dx: 3, dy: 3)
         fill(ctx, shadowRect, radius: 8, color: inkBlack)
 
@@ -354,34 +477,36 @@ final class FighterArenaRenderer {
                color: release ? popYellow : brandCol, width: 2.2)
 
         // Mini chamfered badge under the assist card showing the heroine's number & code ("1·GM", "2·CL", etc.)
-        chamferPlaque(ctx, CGRect(x: assistRect.minX - 4, y: assistRect.maxY - 14, width: 120, height: 22),
+        chamferPlaque(ctx, CGRect(x: assistRect.minX - 2, y: assistRect.maxY - 12, width: 114, height: 21),
                       text: "\(heroineIndex + 1)·\(heroineCard.code) \(heroineCard.name)",
                       fillCol: inkBlack.copy(alpha: 0.94)!,
                       borderCol: release ? popYellow : brandCol,
-                      textCol: release ? popYellow : comicWhite, size: 10.5)
+                      textCol: release ? popYellow : comicWhite, size: 10.0)
 
-        // Glowing Plasma Charge Orb at P1's outstretched gauntlets
-        let palmPt = CGPoint(x: heroRect.minX + 294, y: heroRect.minY + 104)
-        let orbPulse = reducedMotion ? 1.0 : (0.85 + 0.25 * sin(time * 22.0))
-        circle(ctx, palmPt, CGFloat(26.0 * orbPulse), brandCol.copy(alpha: 0.55)!)
-        circle(ctx, palmPt, CGFloat(16.0 * orbPulse), popCyan.copy(alpha: 0.80)!)
-        circle(ctx, palmPt, CGFloat(9.0 * orbPulse), comicWhite)
+        // Glowing Plasma Charge Orb ONLY when in `.plasmaCannonBlast` stance!
+        if pose == .plasmaCannonBlast {
+            let palmPt = CGPoint(x: heroRect.minX + 294, y: heroRect.minY + 104)
+            let orbPulse = reducedMotion ? 1.0 : (0.85 + 0.25 * sin(time * 22.0))
+            circle(ctx, palmPt, CGFloat(28.0 * orbPulse), brandCol.copy(alpha: 0.55)!)
+            circle(ctx, palmPt, CGFloat(17.0 * orbPulse), popCyan.copy(alpha: 0.82)!)
+            circle(ctx, palmPt, CGFloat(9.5 * orbPulse), comicWhite)
+        }
     }
 
     // MARK: - 5. Real-Time Tool Call Attack Effects (Read/Search, Edit, Run, 20/20 Finisher)
 
     private func drawRealtimeAttackEffects(_ ctx: CGContext, heroineCard: CrewPassAsset.Card,
-                                           brandCol: CGColor, state: AgentStageState, time: Double,
+                                           brandCol: CGColor, pose: HeroinePose, state: AgentStageState, time: Double,
                                            category: AgentToolCategory, attackAge: Double, isAttacking: Bool,
                                            bossRecoilX: CGFloat, critical: Bool,
                                            release: Bool, cooling: Bool, reducedMotion: Bool) {
         let bobY = reducedMotion ? 0.0 : CGFloat(sin(time * 5.8) * 5.0)
-        let beamOrigin = CGPoint(x: 446, y: 198 + bobY)
+        let beamOrigin = CGPoint(x: 452, y: 198 + bobY)
         let bossTarget = CGPoint(x: 1395 + bossRecoilX, y: 248)
 
         // A. When `Read` or `Search` fires: Concentric Cyber Scanner Rings & Data Matrix Lock-On around P1 -> P2
         if isAttacking && (category == .read || category == .search) && !release {
-            let scanProgress = reducedMotion ? 0.5 : (time * 2.6).truncatingRemainder(dividingBy: 1.0)
+            let scanProgress = reducedMotion ? 0.5 : (time * 3.2).truncatingRemainder(dividingBy: 1.0)
             for r in 0..<4 {
                 let frac = (scanProgress + Double(r) * 0.25).truncatingRemainder(dividingBy: 1.0)
                 let cx = beamOrigin.x + (bossTarget.x - beamOrigin.x) * CGFloat(frac)
@@ -396,27 +521,32 @@ final class FighterArenaRenderer {
             line(ctx, bossTarget.x, bossTarget.y - 74, bossTarget.x, bossTarget.y + 74, popCyan, 2.2)
         }
 
-        // B. When `Edit` fires: Rapid Multi-Slash / Cross-Blade Impact Sparks erupting on the Boss!
-        if isAttacking && category == .edit && !release {
-            let slashAngles: [Double] = [-0.55, 0.48, -0.18, 0.72, -0.82]
+        // B. When `pose == .katanaSlashLunge`: Layered Glowing Neon Cross-Slashes & Sonic Impact Rings on the Boss!
+        if (pose == .katanaSlashLunge || (isAttacking && category == .edit)) && !release {
+            let slashAngles: [Double] = [-0.46, 0.42, -0.14]
             for (idx, ang) in slashAngles.enumerated() {
-                let phase = reducedMotion ? 1.0 : (0.6 + 0.4 * sin(time * 28.0 + Double(idx) * 1.4))
-                let len = CGFloat(155.0 * phase)
-                let sc = CGPoint(x: bossTarget.x + CGFloat((idx - 2) * 28),
-                                 y: bossTarget.y + CGFloat(((idx * 37) % 90) - 45))
+                let phase = reducedMotion ? 1.0 : (0.72 + 0.28 * sin(time * 32.0 + Double(idx) * 1.4))
+                let len = CGFloat(145.0 * phase)
+                let sc = CGPoint(x: bossTarget.x + CGFloat((idx - 1) * 24),
+                                 y: bossTarget.y + CGFloat((idx - 1) * 22))
                 let dx = CGFloat(cos(ang)) * len
                 let dy = CGFloat(sin(ang)) * len
-                line(ctx, sc.x - dx, sc.y - dy, sc.x + dx, sc.y + dy, inkBlack, 11.0)
-                line(ctx, sc.x - dx, sc.y - dy, sc.x + dx, sc.y + dy, idx % 2 == 0 ? popPink : popCyan, 6.5)
-                line(ctx, sc.x - dx * 0.85, sc.y - dy * 0.85, sc.x + dx * 0.85, sc.y + dy * 0.85, comicWhite, 2.8)
+                let glowCol = idx % 2 == 0 ? popPink : popCyan
+                line(ctx, sc.x - dx, sc.y - dy, sc.x + dx, sc.y + dy, glowCol.copy(alpha: 0.28)!, 20.0)
+                line(ctx, sc.x - dx, sc.y - dy, sc.x + dx, sc.y + dy, glowCol, 7.5)
+                line(ctx, sc.x - dx * 0.88, sc.y - dy * 0.88, sc.x + dx * 0.88, sc.y + dy * 0.88, comicWhite, 3.0)
             }
-            drawImpactStarburst(ctx, center: bossTarget, outerR: 118, innerR: 42, spikes: 14,
-                                time: time, fillCol: popYellow, rimCol: popPink)
+            // Concentric glowing hit-shockwave rings instead of spiky polygon starburst
+            let ringPulse = reducedMotion ? 0.5 : (time * 4.5).truncatingRemainder(dividingBy: 1.0)
+            circle(ctx, bossTarget, 52.0, popPink.copy(alpha: 0.28)!)
+            circle(ctx, bossTarget, 24.0, comicWhite.copy(alpha: 0.88)!)
+            ring(ctx, bossTarget, CGFloat(34.0 + ringPulse * 68.0), popCyan.copy(alpha: CGFloat(0.92 - ringPulse * 0.65))!, 4.0)
+            ring(ctx, bossTarget, CGFloat(20.0 + ringPulse * 44.0), popYellow.copy(alpha: CGFloat(0.88 - ringPulse * 0.60))!, 3.0)
         }
 
-        // C. When `Run` / `Unknown` fires, or `state.phase == .critical`, or `release` (20/20 Full Energy):
+        // C. When `pose == .plasmaCannonBlast` or `release` (20/20 Full Energy):
         //    Multi-layered Plasma Wave Cannon Beam blasting across the 1920px arena with sinusoidal shockwaves!
-        let fireBeam = release || critical || (isAttacking && (category == .run || category == .unknown))
+        let fireBeam = release || (pose == .plasmaCannonBlast && (isAttacking || critical))
         if fireBeam {
             // Soft Volumetric Plasma Beam (multi-layered glowing beam + rotating energy rings, replacing flat polygonal starbursts!)
             let beamScale: CGFloat = release ? 1.75 : (critical ? 1.25 : 0.95)
@@ -504,6 +634,259 @@ final class FighterArenaRenderer {
         // Hot white inner core
         circle(ctx, center, innerR * 0.65, fillCol)
         circle(ctx, center, innerR * 0.35, comicWhite)
+    }
+
+    // MARK: - 5B & 5C. Combo Strike Spawner, Tag-Team Striker Assist, Flying Damage Numbers & Command Input Stream
+
+    private func triggerComboStrike(at time: Double, category: AgentToolCategory, activeHeroineIdx: Int,
+                                    energy: Int, isRealTool: Bool, release: Bool, critical: Bool) {
+        lastAttackTime = time
+        comboStepIndex += 1
+
+        // 1. Spawn arcade fighting command input log (`↓ ↘ → + 🅰`)
+        let motion: String
+        let button: String
+        let moveName: String
+        let colorKind: Int
+        if release {
+            motion = "↓ ↘ → ↓ ↘ →"
+            button = "EX"
+            moveName = "MAX OVERDRIVE"
+            colorKind = 3
+        } else {
+            switch category {
+            case .edit:
+                motion = (comboStepIndex % 2 == 0) ? "→ ↓ ↘" : "↓ ↙ ←"
+                button = "🅱"
+                moveName = "KATANA SLASH"
+                colorKind = 0
+            case .read:
+                motion = "↓ ↘ →"
+                button = "🅰"
+                moveName = "CYBER SCAN"
+                colorKind = 1
+            case .search:
+                motion = "← ↙ ↓ ↘ →"
+                button = "🅲"
+                moveName = "MATRIX LOCK"
+                colorKind = 1
+            case .run, .unknown:
+                motion = "↓ ↘ → ↓ ↘ →"
+                button = "🆂"
+                moveName = "PLASMA WAVE"
+                colorKind = 2
+            }
+        }
+        commandLogs.append(CommandInputLog(motion: motion, button: button, moveName: moveName,
+                                           colorKind: colorKind, spawnTime: time))
+        if commandLogs.count > 4 {
+            commandLogs.removeFirst(commandLogs.count - 4)
+        }
+
+        // 2. Spawn flying damage number popup over Boss (`GIGA-BUG.EXE`)
+        let isCrit = release || critical || isRealTool || (comboStepIndex % 3 == 0)
+        let baseDmg = 1480 + ((comboStepIndex * 673 + energy * 210) % 2800)
+        let dmgVal = release ? 9999 : (isCrit ? baseDmg * 2 : baseDmg)
+        let dmgStr = release ? "💥 9999 K.O.!!" : (isCrit ? "⚡ CRIT \(dmgVal)!" : "+\(dmgVal) DMG")
+        let jitterX = CGFloat(((comboStepIndex * 53) % 140) - 70)
+        let jitterY = CGFloat(((comboStepIndex * 37) % 90) - 45)
+        damagePopups.append(DamagePopup(
+            x: 1380 + jitterX,
+            y: 196 + jitterY,
+            vx: CGFloat(25.0 + Double((comboStepIndex * 29) % 75)),
+            vy: CGFloat(-135.0 - Double((comboStepIndex * 41) % 65)),
+            text: dmgStr,
+            isCritical: isCrit,
+            colorKind: colorKind
+        ))
+        if damagePopups.count > 7 {
+            damagePopups.removeFirst(damagePopups.count - 7)
+        }
+
+        // 3. Spawn shattered red/dark-metal Boss armor shards flying off with gravity!
+        let shardCount = release ? 10 : (isCrit ? 7 : 5)
+        for s in 0..<shardCount {
+            let seed = comboStepIndex * 19 + s * 31
+            let vx = CGFloat(-160.0 + Double(seed % 340))
+            let vy = CGFloat(-220.0 - Double((seed * 13) % 160))
+            armorShards.append(ArmorShard(
+                x: 1410 + CGFloat((seed % 90) - 45),
+                y: 235 + CGFloat(((seed * 7) % 90) - 45),
+                vx: vx,
+                vy: vy,
+                angle: Double(seed % 360) * .pi / 180.0,
+                spin: Double((seed % 2 == 0 ? 1 : -1) * (6 + (seed % 9))),
+                size: CGFloat(7.0 + Double(seed % 9)),
+                isGlowingCore: (s % 2 == 0)
+            ))
+        }
+        if armorShards.count > 26 {
+            armorShards.removeFirst(armorShards.count - 26)
+        }
+
+        // 4. Trigger 9-Heroine Tag-Team Striker Assist Call-In on every 3rd combo hit, critical, or Overdrive!
+        if release || critical || (comboStepIndex % 3 == 0) {
+            activeStrikerAge = 0.0
+            let totalCards = max(1, CrewPassAsset.cards.count)
+            var candidate = (activeHeroineIdx + 1 + (comboStepIndex % (totalCards - 1))) % totalCards
+            if candidate == activeHeroineIdx {
+                candidate = (activeHeroineIdx + 1) % totalCards
+            }
+            activeStrikerCardIndex = candidate
+        }
+    }
+
+    private func updateCombatParticles(dt: Double, time: Double) {
+        guard dt > 0 else {
+            return
+        }
+        activeStrikerAge += dt
+
+        for i in damagePopups.indices.reversed() {
+            damagePopups[i].age += dt
+            if damagePopups[i].age >= damagePopups[i].duration {
+                damagePopups.remove(at: i)
+            } else {
+                damagePopups[i].x += damagePopups[i].vx * CGFloat(dt)
+                damagePopups[i].y += damagePopups[i].vy * CGFloat(dt)
+                damagePopups[i].vy += 240.0 * CGFloat(dt)
+            }
+        }
+
+        for i in armorShards.indices.reversed() {
+            armorShards[i].age += dt
+            if armorShards[i].age >= armorShards[i].duration {
+                armorShards.remove(at: i)
+            } else {
+                armorShards[i].x += armorShards[i].vx * CGFloat(dt)
+                armorShards[i].y += armorShards[i].vy * CGFloat(dt)
+                armorShards[i].vy += 520.0 * CGFloat(dt)
+                armorShards[i].angle += armorShards[i].spin * dt
+            }
+        }
+    }
+
+    private func drawStrikerAssistAndCombatParticles(_ ctx: CGContext, time: Double, bossRecoilX: CGFloat,
+                                                     release: Bool, reducedMotion: Bool) {
+        // 1. 9-Heroine Tag-Team Striker Assist Cut-In Banner & Diagonal Assist Laser/Slash!
+        let showStriker = !reducedMotion && (activeStrikerAge < 0.78 || release)
+        if showStriker {
+            let partnerCard = CrewPassAsset.card(at: activeStrikerCardIndex)
+            let partnerCol = CGColor(red: partnerCard.brandColor.r,
+                                     green: partnerCard.brandColor.g,
+                                     blue: partnerCard.brandColor.b, alpha: 1)
+            let u = release ? 0.25 : min(1.0, activeStrikerAge / 0.78)
+            let slideIn: CGFloat = u < 0.18 ? CGFloat((1.0 - u / 0.18) * -220.0) : (u > 0.78 ? CGFloat(((u - 0.78) / 0.22) * -220.0) : 0.0)
+
+            // Diagonal Assist Laser / Cross-Slash firing from the upper-left Striker Banner straight into Boss's chest!
+            let assistOrigin = CGPoint(x: 685 + slideIn, y: 158)
+            let bossChest = CGPoint(x: 1410 + bossRecoilX, y: 242)
+            line(ctx, assistOrigin.x, assistOrigin.y, bossChest.x, bossChest.y, partnerCol.copy(alpha: 0.30)!, 34.0)
+            line(ctx, assistOrigin.x, assistOrigin.y, bossChest.x, bossChest.y, inkBlack.copy(alpha: 0.80)!, 16.0)
+            line(ctx, assistOrigin.x, assistOrigin.y, bossChest.x, bossChest.y, partnerCol, 10.0)
+            line(ctx, assistOrigin.x, assistOrigin.y, bossChest.x, bossChest.y, comicWhite, 4.0)
+            circle(ctx, bossChest, 36.0, partnerCol.copy(alpha: 0.45)!)
+            circle(ctx, bossChest, 16.0, comicWhite)
+
+            // Striker Partner Cut-In Card & Callout Plaque at upper-left (`x: 368..694, y: 106..164`) — clear of center banner!
+            let bannerRect = CGRect(x: 368 + slideIn, y: 106, width: 326, height: 56)
+            chamferPlaque(ctx, bannerRect, text: "",
+                          fillCol: inkBlack.copy(alpha: 0.95)!,
+                          borderCol: partnerCol,
+                          textCol: comicWhite, size: 11.0)
+
+            let portRect = CGRect(x: bannerRect.minX + 8, y: bannerRect.minY + 6, width: 52, height: 46)
+            fill(ctx, portRect, radius: 5, color: panelDark)
+            ctx.saveGState()
+            ctx.addPath(CGPath(roundedRect: portRect, cornerWidth: 5, cornerHeight: 5, transform: nil))
+            ctx.clip()
+            drawCGImage(ctx, partnerCard.image, in: CGRect(x: portRect.minX - 4, y: portRect.minY - 4, width: 60, height: 68))
+            ctx.restoreGState()
+            stroke(ctx, portRect, radius: 5, color: partnerCol, width: 2.0)
+
+            Draw.text(ctx, "⚡ STRIKER ASSIST · 乱入合击!",
+                      x: Int(portRect.maxX + 10), y: Int(bannerRect.minY + 9),
+                      font: .monospacedSystemFont(ofSize: 11.5, weight: .black), color: popYellow)
+            Draw.text(ctx, "\(activeStrikerCardIndex + 1)·\(partnerCard.code) \(partnerCard.name) · DUAL SLASH!",
+                      x: Int(portRect.maxX + 10), y: Int(bannerRect.minY + 30),
+                      font: .monospacedSystemFont(ofSize: 11.0, weight: .bold), color: partnerCol)
+        }
+
+        // 2. Shattered Boss Armor Shards flying with rotation & gravity
+        for shard in armorShards {
+            let lifeFrac = max(0.0, min(1.0, 1.0 - shard.age / shard.duration))
+            ctx.saveGState()
+            ctx.translateBy(x: shard.x, y: shard.y)
+            ctx.rotate(by: CGFloat(shard.angle))
+            let r = shard.size
+            let p = CGMutablePath()
+            p.move(to: CGPoint(x: -r, y: -r * 0.6))
+            p.addLine(to: CGPoint(x: r * 0.9, y: -r * 0.8))
+            p.addLine(to: CGPoint(x: r * 1.1, y: r * 0.5))
+            p.addLine(to: CGPoint(x: -r * 0.5, y: r * 0.9))
+            p.closeSubpath()
+
+            ctx.setFillColor((shard.isGlowingCore ? popRed : gunmetalHi).copy(alpha: CGFloat(lifeFrac))!)
+            ctx.addPath(p)
+            ctx.fillPath()
+            ctx.setStrokeColor((shard.isGlowingCore ? popYellow : inkBlack).copy(alpha: CGFloat(lifeFrac))!)
+            ctx.setLineWidth(2.0)
+            ctx.addPath(p)
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
+        // 3. Flying Arcade Damage Number Popups (`⚡ CRIT 4820!`, `+2390 DMG`)
+        for popup in damagePopups {
+            let u = popup.age / popup.duration
+            let alpha = CGFloat(max(0.0, min(1.0, u < 0.7 ? 1.0 : (1.0 - (u - 0.7) / 0.3))))
+            let popCol: CGColor
+            switch popup.colorKind {
+            case 0:  popCol = popPink
+            case 1:  popCol = popCyan
+            case 2:  popCol = popYellow
+            default: popCol = popOrange
+            }
+            let w: CGFloat = popup.isCritical ? 168 : 132
+            let h: CGFloat = popup.isCritical ? 28 : 24
+            let rect = CGRect(x: popup.x - w * 0.5, y: popup.y - h * 0.5, width: w, height: h)
+            ctx.saveGState()
+            ctx.setAlpha(alpha)
+            chamferPlaque(ctx, rect, text: popup.text,
+                          fillCol: popup.isCritical ? popYellow : inkBlack.copy(alpha: 0.94)!,
+                          borderCol: popup.isCritical ? inkBlack : popCol,
+                          textCol: popup.isCritical ? inkBlack : popCol,
+                          size: popup.isCritical ? 12.5 : 11.0)
+            ctx.restoreGState()
+        }
+    }
+
+    private func drawCommandInputStream(_ ctx: CGContext, time: Double, brandCol: CGColor) {
+        // Guilty Gear / Street Fighter 6 Training Mode Input History along bottom-left above Tension bar (`x: 18, y: 316..424`)
+        let recentLogs = commandLogs.suffix(3)
+        guard !recentLogs.isEmpty else {
+            return
+        }
+        var rowY: CGFloat = 318
+        for log in recentLogs.reversed() {
+            let age = max(0.0, time - log.spawnTime)
+            let isNewest = (log.spawnTime == commandLogs.last?.spawnTime) && age < 0.85
+            let borderCol: CGColor
+            switch log.colorKind {
+            case 0:  borderCol = popPink
+            case 1:  borderCol = popCyan
+            case 2:  borderCol = popYellow
+            default: borderCol = popOrange
+            }
+            let pillRect = CGRect(x: 18, y: rowY, width: 256, height: 24)
+            chamferPlaque(ctx, pillRect,
+                          text: "\(log.motion) + \(log.button) [\(log.moveName)]",
+                          fillCol: isNewest ? borderCol : inkBlack.copy(alpha: 0.90)!,
+                          borderCol: isNewest ? comicWhite : borderCol,
+                          textCol: isNewest ? inkBlack : comicWhite,
+                          size: 10.0)
+            rowY += 27
+        }
     }
 
     // MARK: - 6. Sandwich-Composited Top Arcade HUD Frame (1920 × 110)
