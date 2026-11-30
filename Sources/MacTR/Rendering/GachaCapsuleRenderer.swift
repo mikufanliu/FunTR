@@ -144,15 +144,15 @@ final class GachaCapsuleRenderer {
             let ringIndex = i / 8
             let baseR: CGFloat
             if ringIndex == 0 {
-                baseR = 54.0 + CGFloat(i % 4) * 9.0
+                baseR = 52.0 + CGFloat(i % 4) * 8.5
             } else if ringIndex == 1 {
-                baseR = 96.0 + CGFloat(i % 4) * 10.0
+                baseR = 92.0 + CGFloat(i % 4) * 9.5
             } else {
-                baseR = 132.0 + CGFloat(i % 4) * 7.5
+                baseR = 128.0 + CGFloat(i % 4) * 6.5
             }
             let angle = Double(i) * (.pi * 2.0 / 8.0) + Double(ringIndex) * 0.42
             let speed = (ringIndex % 2 == 0 ? 1.0 : -0.82) * (1.28 - Double(ringIndex) * 0.22)
-            let orbR: CGFloat = ringIndex == 2 ? 22.5 : (ringIndex == 1 ? 21.0 : 19.5)
+            let orbR: CGFloat = ringIndex == 2 ? 31.5 : (ringIndex == 1 ? 29.0 : 26.5)
             orbs.append(SwirlingOrb(
                 id: i + 1,
                 heroineIndex: heroineIdx,
@@ -661,7 +661,7 @@ final class GachaCapsuleRenderer {
                    textCol: popYellow,
                    size: 11.0)
 
-        // 1. Draw the Curving Translucent Neon-Lit Spiral Glass Roller-Coaster Track (`u = 0.0 -> 1.0`)
+        // 1. Draw the Cel-Shaded 3D Spiral Glass Roller-Coaster Track (`u = 0.0 -> 1.0`)
         drawSpiralRollerCoasterTrack(ctx, time: time, working: working, release: release, reducedMotion: reducedMotion)
 
         // 2. Draw Rolling Capsules along the Spiral Track (`u = 0.0 -> 1.0`)
@@ -672,8 +672,8 @@ final class GachaCapsuleRenderer {
                 let easedU = 1.0 - pow(1.0 - u, 1.65)
                 let pt = spiralChutePoint(at: easedU)
                 let spinAngle = easedU * .pi * 6.0
-                drawGachaOrbWithHeroine(ctx, center: pt, radius: 22.0, heroineIndex: cap.heroineIndex,
-                                        rarity: cap.rarity, spinAngle: spinAngle, time: time, highlightAlpha: 0.95)
+                drawGachaOrbWithHeroine(ctx, center: pt, radius: 26.5, heroineIndex: cap.heroineIndex,
+                                        rarity: cap.rarity, spinAngle: spinAngle, time: time, highlightAlpha: 0.98)
             }
         }
 
@@ -683,78 +683,54 @@ final class GachaCapsuleRenderer {
 
     private func drawSpiralRollerCoasterTrack(_ ctx: CGContext, time: Double,
                                               working: Bool, release: Bool, reducedMotion: Bool) {
-        let steps = 64
-        let trackPath = CGMutablePath()
-        for i in 0...steps {
-            let u = Double(i) / Double(steps)
+        // Entry bridge tube connecting central globe exit hatch `(962, 392)` into the S-curve glass chute
+        let entrySteps = 20
+        let entryPath = CGMutablePath()
+        for i in 0...entrySteps {
+            let u = Double(i) / Double(entrySteps) * 0.28
             let pt = spiralChutePoint(at: u)
             if i == 0 {
-                trackPath.move(to: pt)
+                entryPath.move(to: pt)
             } else {
-                trackPath.addLine(to: pt)
+                entryPath.addLine(to: pt)
             }
         }
-
-        // Outer heavy comic ink casing + brass rail sleepers
         ctx.saveGState()
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
-
         ctx.setStrokeColor(inkBlack)
-        ctx.setLineWidth(34.0)
-        ctx.addPath(trackPath)
+        ctx.setLineWidth(30.0)
+        ctx.addPath(entryPath)
         ctx.strokePath()
-
         ctx.setStrokeColor(brassDark)
-        ctx.setLineWidth(28.0)
-        ctx.addPath(trackPath)
+        ctx.setLineWidth(24.0)
+        ctx.addPath(entryPath)
         ctx.strokePath()
-
-        // Translucent cyan/magenta glass tube interior
         ctx.setStrokeColor(CGColor(red: 0.06, green: 0.16, blue: 0.28, alpha: 0.88))
-        ctx.setLineWidth(22.0)
-        ctx.addPath(trackPath)
+        ctx.setLineWidth(18.0)
+        ctx.addPath(entryPath)
         ctx.strokePath()
-
-        // Glowing neon guide rails inside the glass chute
-        let railCol = release ? popYellow : popCyan
-        ctx.setStrokeColor(railCol.copy(alpha: 0.78)!)
-        ctx.setLineWidth(3.2)
-        ctx.addPath(trackPath)
+        ctx.setStrokeColor((release ? popYellow : popCyan).copy(alpha: 0.85)!)
+        ctx.setLineWidth(3.0)
+        ctx.addPath(entryPath)
         ctx.strokePath()
         ctx.restoreGState()
 
-        // Cross-tie brass ribs & traveling neon chevron pulses along the spiral chute
+        // High-detail cel-shaded 3D S-curve spiral glass roller-coaster chute asset (`GachaCapsuleAsset.spiralGlassChuteTrack`)
+        let chuteRect = CGRect(x: 460, y: 204, width: 356, height: 250)
+        drawCGImage(ctx, GachaCapsuleAsset.spiralGlassChuteTrack, in: chuteRect)
+
+        // Traveling neon energy pulse beads along the spiral chute
+        let steps = 56
         for i in stride(from: 2, to: steps, by: 4) {
             let u = Double(i) / Double(steps)
             let p = spiralChutePoint(at: u)
-            let pNext = spiralChutePoint(at: min(1.0, u + 0.02))
-            let dx = pNext.x - p.x
-            let dy = pNext.y - p.y
-            let len = max(0.001, hypot(dx, dy))
-            let nx = -dy / len
-            let ny = dx / len
-
-            // Brass rib ring around the glass tube
-            let r1 = CGPoint(x: p.x + nx * 13.5, y: p.y + ny * 13.5)
-            let r2 = CGPoint(x: p.x - nx * 13.5, y: p.y - ny * 13.5)
-            line(ctx, r1.x, r1.y, r2.x, r2.y, inkBlack, 4.2)
-            line(ctx, r1.x, r1.y, r2.x, r2.y, brassGold, 2.2)
-
-            // Traveling energy pulse bead
             let pulseWave = sin(u * 14.0 - time * (working || release ? 11.0 : 4.0))
-            if pulseWave > 0.45 {
-                let dotCol = (i % 8 == 0) ? popPink : popYellow
-                circle(ctx, p, 3.8, dotCol.copy(alpha: CGFloat(pulseWave))!)
+            if pulseWave > 0.42 {
+                let dotCol = (i % 8 == 0) ? popPink : (release ? popYellow : popCyan)
+                circle(ctx, p, 4.2, dotCol.copy(alpha: CGFloat(pulseWave * 0.9))!)
             }
         }
-
-        // Chute Launch Funnel Nozzle at `(632, 226)`
-        let nozzleCenter = CGPoint(x: 632, y: 228)
-        let nozzleRect = CGRect(x: nozzleCenter.x - 32, y: nozzleCenter.y - 11, width: 64, height: 22)
-        fill(ctx, nozzleRect, radius: 6, color: brassGold)
-        stroke(ctx, nozzleRect, radius: 6, color: inkBlack, width: 3.0)
-        stroke(ctx, nozzleRect.insetBy(dx: 2, dy: 2), radius: 4, color: popCyan, width: 1.6)
     }
 
     private func drawMidAirPopOpenReveal(_ ctx: CGContext, state: AgentStageState,
@@ -765,14 +741,14 @@ final class GachaCapsuleRenderer {
         let popProgress = reducedMotion ? 1.0 : min(1.0, revealAge / 0.38)
         // Smooth spring overshoot for shell separation & card emergence
         let spring = 1.0 - exp(-6.5 * popProgress) * cos(11.0 * popProgress)
-        let shellSeparation = CGFloat(max(0.0, min(1.22, spring))) * 68.0
-        let stageCenter = CGPoint(x: 638, y: 156)
+        let shellSeparation = CGFloat(max(0.0, min(1.22, spring))) * 64.0
+        let stageCenter = CGPoint(x: 638, y: 150)
 
         // 1. Golden / Rainbow SSR Volumetric Light Cone bursting from the open capsule!
         ctx.saveGState()
-        let coneSpread: CGFloat = 135.0 * CGFloat(min(1.1, popProgress * 1.25))
-        let coneTopY: CGFloat = 46.0
-        let coneOrigin = CGPoint(x: stageCenter.x, y: stageCenter.y + 42)
+        let coneSpread: CGFloat = 148.0 * CGFloat(min(1.12, popProgress * 1.28))
+        let coneTopY: CGFloat = 44.0
+        let coneOrigin = CGPoint(x: stageCenter.x, y: stageCenter.y + 52)
         let conePath = CGMutablePath()
         conePath.move(to: coneOrigin)
         conePath.addLine(to: CGPoint(x: stageCenter.x - coneSpread, y: coneTopY))
@@ -780,36 +756,34 @@ final class GachaCapsuleRenderer {
         conePath.closeSubpath()
         ctx.addPath(conePath)
         ctx.clip()
-        let coneTopCol = release ? popPink.copy(alpha: 0.48)! : brandCol.copy(alpha: 0.45)!
-        let coneMidCol = popYellow.copy(alpha: 0.62)!
+        let coneTopCol = release ? popPink.copy(alpha: 0.54)! : brandCol.copy(alpha: 0.50)!
+        let coneMidCol = popYellow.copy(alpha: 0.68)!
         gradient(ctx, CGRect(x: stageCenter.x - coneSpread, y: coneTopY, width: coneSpread * 2, height: coneOrigin.y - coneTopY),
-                 colors: [coneTopCol, coneMidCol, comicWhite.copy(alpha: 0.85)!])
+                 colors: [coneTopCol, coneMidCol, comicWhite.copy(alpha: 0.90)!])
         ctx.restoreGState()
 
         // Rotating SSR Starburst Rays behind the popped-open heroine card
-        let rayCount = 16
+        let rayCount = 18
         for i in 0..<rayCount {
             let a = Double(i) * (.pi * 2.0 / Double(rayCount)) + time * 1.4
-            let rIn: CGFloat = 24.0
-            let rOut: CGFloat = (i % 2 == 0 ? 112.0 : 82.0) * CGFloat(min(1.0, popProgress * 1.3))
+            let rIn: CGFloat = 22.0
+            let rOut: CGFloat = (i % 2 == 0 ? 118.0 : 86.0) * CGFloat(min(1.0, popProgress * 1.3))
             let p1 = CGPoint(x: stageCenter.x + CGFloat(cos(a)) * rIn, y: stageCenter.y + CGFloat(sin(a)) * rIn)
-            let p2 = CGPoint(x: stageCenter.x + CGFloat(cos(a + 0.045)) * rOut, y: stageCenter.y + CGFloat(sin(a + 0.045)) * rOut)
-            let p3 = CGPoint(x: stageCenter.x + CGFloat(cos(a - 0.045)) * rOut, y: stageCenter.y + CGFloat(sin(a - 0.045)) * rOut)
+            let p2 = CGPoint(x: stageCenter.x + CGFloat(cos(a + 0.048)) * rOut, y: stageCenter.y + CGFloat(sin(a + 0.048)) * rOut)
+            let p3 = CGPoint(x: stageCenter.x + CGFloat(cos(a - 0.048)) * rOut, y: stageCenter.y + CGFloat(sin(a - 0.048)) * rOut)
             let ray = CGMutablePath()
             ray.addLines(between: [p1, p2, p3])
             ray.closeSubpath()
             let col = (i % 3 == 0) ? popYellow : ((i % 3 == 1) ? brandCol : popCyan)
-            ctx.setFillColor(col.copy(alpha: 0.38)!)
+            ctx.setFillColor(col.copy(alpha: 0.42)!)
             ctx.addPath(ray)
             ctx.fillPath()
         }
 
-        // 2. Popped-Open Top & Bottom Golden/Translucent Capsule Hemisphere Shells (`shellSeparation`)
-        let leftShellPos = CGPoint(x: stageCenter.x - 46 - shellSeparation * 0.85, y: stageCenter.y + 18 - shellSeparation * 0.25)
-        let rightShellPos = CGPoint(x: stageCenter.x + 46 + shellSeparation * 0.85, y: stageCenter.y + 28 + shellSeparation * 0.22)
-        drawPoppedHemisphereShell(ctx, center: leftShellPos, radius: 34.0, tiltAngle: -0.62 - Double(shellSeparation) * 0.008,
-                                  isTopHalf: true, color: popYellow, brandCol: brandCol)
-        drawPoppedHemisphereShell(ctx, center: rightShellPos, radius: 34.0, tiltAngle: 0.58 + Double(shellSeparation) * 0.008,
+        // 2. Popped-Open Bottom Golden Brass Capsule Hemisphere Shell (`openCapsuleShellBottom`) cradling the light burst
+        let bottomShellPos = CGPoint(x: stageCenter.x, y: stageCenter.y + 44 + shellSeparation * 0.24)
+        drawPoppedHemisphereShell(ctx, center: bottomShellPos, radius: 52.0,
+                                  tiltAngle: sin(time * 3.2) * 0.04,
                                   isTopHalf: false, color: brassGold, brandCol: brandCol)
 
         // 3. Full High-Res `CrewPassAsset.card(at: revealedHeroineIdx).image` bursting out of the open capsule!
@@ -846,7 +820,14 @@ final class GachaCapsuleRenderer {
         stroke(ctx, cardRect.insetBy(dx: 2, dy: 2), radius: 8.5, color: brandCol, width: 2.0)
         ctx.restoreGState()
 
-        // 4. Orbiting SSR Sparkle Diamonds around the Revealed Heroine
+        // 4. Popped-Open Top Golden Brass Capsule Hemisphere Shell (`openCapsuleShellTop`) tilted off to top-left!
+        let topShellPos = CGPoint(x: stageCenter.x - 54 - shellSeparation * 0.65,
+                                  y: stageCenter.y - 26 - shellSeparation * 0.42)
+        drawPoppedHemisphereShell(ctx, center: topShellPos, radius: 48.0,
+                                  tiltAngle: -0.42 - Double(shellSeparation) * 0.005,
+                                  isTopHalf: true, color: popYellow, brandCol: brandCol)
+
+        // 5. Orbiting SSR Sparkle Diamonds around the Revealed Heroine
         if !reducedMotion {
             for s in 0..<8 {
                 let sa = Double(s) * (.pi / 4.0) + time * 3.1
@@ -858,7 +839,7 @@ final class GachaCapsuleRenderer {
             }
         }
 
-        // 5. Dynamic Comic Callout Banner: `✨ SSR GET!! · 1·GM 双子猫娘 [★★★★★]` (or `UR MAX OVERDRIVE!`)
+        // 6. Dynamic Comic Callout Banner: `✨ SSR GET!! · 1·GM 双子猫娘 [★★★★★]` (or `UR MAX OVERDRIVE!`)
         let bannerText: String
         if release {
             bannerText = "🎊 UR MAX OVERDRIVE! · \(revealedHeroineIdx + 1)·\(card.code) \(card.name) [★★★★★]"
@@ -890,36 +871,11 @@ final class GachaCapsuleRenderer {
         ctx.translateBy(x: center.x, y: center.y)
         ctx.rotate(by: tiltAngle)
 
-        // Hemisphere dome arc
-        let domePath = CGMutablePath()
-        domePath.addArc(center: .zero, radius: radius, startAngle: .pi, endAngle: 0, clockwise: false)
-        domePath.closeSubpath()
-
-        ctx.setFillColor(inkBlack)
-        ctx.addPath(domePath)
-        ctx.fillPath()
-
-        ctx.saveGState()
-        ctx.addPath(domePath)
-        ctx.clip()
-        let topC = isTopHalf ? brandCol.copy(alpha: 0.90)! : color
-        gradient(ctx, CGRect(x: -radius, y: -radius, width: radius * 2, height: radius),
-                 colors: [comicWhite, topC, brassDark])
-        ctx.restoreGState()
-
-        ctx.setStrokeColor(inkBlack)
-        ctx.setLineWidth(3.0)
-        ctx.addPath(domePath)
-        ctx.strokePath()
-
-        // Equator brass rim lip
-        let rimRect = CGRect(x: -radius - 2, y: -4, width: (radius + 2) * 2, height: 8)
-        fill(ctx, rimRect, radius: 3, color: brassRim)
-        stroke(ctx, rimRect, radius: 3, color: inkBlack, width: 2.2)
-
-        // Glossy specular highlight on the shell
-        let hiRect = CGRect(x: -radius * 0.55, y: -radius * 0.72, width: radius * 0.65, height: radius * 0.28)
-        fill(ctx, hiRect, radius: 4, color: comicWhite.copy(alpha: 0.75)!)
+        let sprite = isTopHalf ? GachaCapsuleAsset.openCapsuleShellTop : GachaCapsuleAsset.openCapsuleShellBottom
+        let w = radius * 2.35
+        let h = w * (isTopHalf ? (98.0 / 172.0) : (76.0 / 172.0))
+        let drawRect = CGRect(x: -w * 0.5, y: -h * 0.5, width: w, height: h)
+        drawCGImage(ctx, sprite, in: drawRect)
 
         ctx.restoreGState()
     }
@@ -930,7 +886,7 @@ final class GachaCapsuleRenderer {
                                                   time: Double, working: Bool,
                                                   pressure: Double, release: Bool, reducedMotion: Bool) {
         let domeCenter = CGPoint(x: 1125, y: 215)
-        let domeRadius: CGFloat = 182.0
+        let domeRadius: CGFloat = 178.0
 
         // Top Crown Banner above the Colossal Dome
         comicBadge(ctx, CGRect(x: domeCenter.x - 195, y: 8, width: 390, height: 28),
@@ -940,28 +896,7 @@ final class GachaCapsuleRenderer {
                    textCol: release ? inkBlack : popYellow,
                    size: 12.0)
 
-        // 1. Outer Heavy Weathered 24K Brass & Riveted Ring Bezel around the Glass Sphere
-        circle(ctx, CGPoint(x: domeCenter.x + 4, y: domeCenter.y + 5), domeRadius + 17, inkBlack)
-        circle(ctx, domeCenter, domeRadius + 14, brassDark)
-        ring(ctx, domeCenter, domeRadius + 10, brassGold, 9.0)
-        ring(ctx, domeCenter, domeRadius + 14, inkBlack, 3.8)
-        ring(ctx, domeCenter, domeRadius + 3, brassRim, 2.5)
-
-        // 24 Heavy Brass Rivets & Neon Studs around the Colossal Dome Bezel
-        for i in 0..<24 {
-            let a = Double(i) * (.pi * 2.0 / 24.0)
-            let rp = CGPoint(x: domeCenter.x + CGFloat(cos(a)) * (domeRadius + 9.5),
-                             y: domeCenter.y + CGFloat(sin(a)) * (domeRadius + 9.5))
-            circle(ctx, rp, 4.0, inkBlack)
-            if i % 3 == 0 {
-                let ledCol = release ? popYellow : ((Int(time * 8) + i) % 2 == 0 ? popCyan : popPink)
-                circle(ctx, rp, 2.6, ledCol)
-            } else {
-                circle(ctx, rp, 2.4, brassRim)
-            }
-        }
-
-        // 2. Clip inside the Spherical Glass Globe (`radius: 182`)
+        // SANDWICH COMPOSITING LAYER 1: Dark cosmic globe backing + 24 swirling heroine capsules (`radius: 26.5..31.5`)
         ctx.saveGState()
         ctx.addEllipse(in: CGRect(x: domeCenter.x - domeRadius, y: domeCenter.y - domeRadius,
                                   width: domeRadius * 2, height: domeRadius * 2))
@@ -980,110 +915,62 @@ final class GachaCapsuleRenderer {
         for ringIdx in 1...4 {
             let rr = CGFloat(ringIdx) * 42.0
             let ringCol = (ringIdx % 2 == 0) ? popCyan : popPink
-            ring(ctx, domeCenter, rr, ringCol.copy(alpha: 0.18)!, 1.6)
+            ring(ctx, domeCenter, rr, ringCol.copy(alpha: 0.22)!, 1.8)
         }
 
-        // 3. Back-layer Swirling Orbs (`depthLayer == 0`) behind the Central Brass Spiral Auger Screw
+        // Back, Mid, & Foreground Swirling Translucent Gacha Orbs (`depthLayer == 0, 1, 2`) — 24 Orbs total!
+        // Each orb renders the real mini portrait of one of the 9 `CrewPassAsset.cards` heroines (`radius: 26.5..31.5`)!
         drawSwirlingOrbsLayer(ctx, domeCenter: domeCenter, domeRadius: domeRadius,
                               targetLayer: 0, time: time, release: release, reducedMotion: reducedMotion)
-
-        // 4. Central Rotating 24K Brass Spiral Auger Screw (`cx: 1125, cy: 195`)
-        drawCentralBrassSpiralAuger(ctx, domeCenter: domeCenter, domeRadius: domeRadius,
-                                    time: time, working: working, release: release)
-
-        // 5. Mid & Foreground Swirling Translucent Gacha Orbs (`depthLayer == 1, 2`) — 24 Orbs total!
-        //    Each orb renders the real mini portrait of one of the 9 `CrewPassAsset.cards` heroines!
         drawSwirlingOrbsLayer(ctx, domeCenter: domeCenter, domeRadius: domeRadius,
                               targetLayer: 1, time: time, release: release, reducedMotion: reducedMotion)
         drawSwirlingOrbsLayer(ctx, domeCenter: domeCenter, domeRadius: domeRadius,
                               targetLayer: 2, time: time, release: release, reducedMotion: reducedMotion)
-
-        // 6. Specular Curved Glass Dome Highlights & Rim Reflections over the entire sphere
-        let topGlossPath = CGMutablePath()
-        topGlossPath.addEllipse(in: CGRect(x: domeCenter.x - domeRadius * 0.72,
-                                           y: domeCenter.y - domeRadius * 0.88,
-                                           width: domeRadius * 1.44,
-                                           height: domeRadius * 0.72))
-        ctx.setFillColor(comicWhite.copy(alpha: 0.14)!)
-        ctx.addPath(topGlossPath)
-        ctx.fillPath()
-
-        // Bright crescent glass reflection on top-left of the colossal dome
-        ctx.setStrokeColor(comicWhite.copy(alpha: 0.55)!)
-        ctx.setLineWidth(6.5)
-        ctx.setLineCap(.round)
-        ctx.addArc(center: domeCenter, radius: domeRadius - 12,
-                   startAngle: .pi * 1.08, endAngle: .pi * 1.42, clockwise: false)
-        ctx.strokePath()
-
-        ctx.setStrokeColor(popCyan.copy(alpha: 0.38)!)
-        ctx.setLineWidth(4.0)
-        ctx.addArc(center: domeCenter, radius: domeRadius - 8,
-                   startAngle: .pi * 0.12, endAngle: .pi * 0.38, clockwise: false)
-        ctx.strokePath()
-
         ctx.restoreGState()
 
-        // 7. Below the Dome (`y: 385..468`): Heavy Riveted Brass `出货口 · CAPSULE EXIT` Hatch + `20/20 PITY / OVERDRIVE` Meter
+        // SANDWICH COMPOSITING LAYER 2: Composite `GachaCapsuleAsset.glassGlobeOverlay` ON TOP so the
+        // cel-shaded 3D brass spiral auger, heavy riveted brass collar/cap, and curved glass specular reflections
+        // wrap around the 24 swirling 9-heroine capsules!
+        let globeOverlayRect = CGRect(x: domeCenter.x - 210, y: domeCenter.y - 188, width: 420, height: 400)
+        drawCGImage(ctx, GachaCapsuleAsset.glassGlobeOverlay, in: globeOverlayRect)
+
+        // Subtle animated helical energy sheen along the 3D brass auger screw (`augerPhase`)
+        drawCentralBrassSpiralAuger(ctx, domeCenter: domeCenter, domeRadius: domeRadius,
+                                    time: time, working: working, release: release)
+
+        // Below the Dome (`y: 385..468`): Heavy Riveted Brass `出货口 · CAPSULE EXIT` Hatch + `20/20 PITY / OVERDRIVE` Meter
         drawBelowDomeDispenserAndPityMeter(ctx, state: state, domeCenter: domeCenter,
                                            time: time, pressure: pressure, release: release)
     }
 
     private func drawCentralBrassSpiralAuger(_ ctx: CGContext, domeCenter: CGPoint, domeRadius: CGFloat,
                                              time: Double, working: Bool, release: Bool) {
-        let augerWidth: CGFloat = 68.0
-        let topY = domeCenter.y - domeRadius + 14
-        let botY = domeCenter.y + domeRadius - 10
-        let shaftRect = CGRect(x: domeCenter.x - 14, y: topY, width: 28, height: botY - topY)
-
-        // Central core column
-        fill(ctx, shaftRect, radius: 6, color: brassDark)
-        gradient(ctx, shaftRect.insetBy(dx: 3, dy: 0), colors: [brassRim, brassGold, brassDark])
-        stroke(ctx, shaftRect, radius: 6, color: inkBlack, width: 2.8)
-
-        // Helical Spiral Auger Blades (animated via `augerPhase`)
+        let augerWidth: CGFloat = 52.0
+        let topY = domeCenter.y - domeRadius + 30
+        let botY = domeCenter.y + domeRadius - 32
         let pitch: CGFloat = 46.0
-        let bladeSteps = 44
-        for pass in 0..<2 {
-            let phaseShift = Double(pass) * .pi
-            let path = CGMutablePath()
-            for s in 0...bladeSteps {
-                let frac = CGFloat(s) / CGFloat(bladeSteps)
-                let y = topY + frac * (botY - topY)
-                let waveAngle = Double(y - topY) / Double(pitch) * .pi * 2.0 - augerPhase + phaseShift
-                let xOffset = CGFloat(sin(waveAngle)) * (augerWidth * 0.5)
-                let pt = CGPoint(x: domeCenter.x + xOffset, y: y)
-                if s == 0 {
-                    path.move(to: pt)
-                } else {
-                    path.addLine(to: pt)
-                }
+        let bladeSteps = 36
+        let path = CGMutablePath()
+        for s in 0...bladeSteps {
+            let frac = CGFloat(s) / CGFloat(bladeSteps)
+            let y = topY + frac * (botY - topY)
+            let waveAngle = Double(y - topY) / Double(pitch) * .pi * 2.0 - augerPhase
+            let xOffset = CGFloat(sin(waveAngle)) * (augerWidth * 0.5)
+            let pt = CGPoint(x: domeCenter.x + xOffset, y: y)
+            if s == 0 {
+                path.move(to: pt)
+            } else {
+                path.addLine(to: pt)
             }
-            ctx.saveGState()
-            ctx.setLineCap(.round)
-            ctx.setStrokeColor(inkBlack)
-            ctx.setLineWidth(14.0)
-            ctx.addPath(path)
-            ctx.strokePath()
-
-            let bladeCol = pass == 0 ? brassGold : (release ? popYellow : copperMid)
-            ctx.setStrokeColor(bladeCol)
-            ctx.setLineWidth(9.0)
-            ctx.addPath(path)
-            ctx.strokePath()
-
-            let rimCol = pass == 0 ? brassRim : popCyan.copy(alpha: 0.75)!
-            ctx.setStrokeColor(rimCol)
-            ctx.setLineWidth(2.4)
-            ctx.addPath(path)
-            ctx.strokePath()
-            ctx.restoreGState()
         }
-
-        // Top & Bottom Brass Bearing Caps of the Auger
-        let topCap = CGRect(x: domeCenter.x - 28, y: topY - 4, width: 56, height: 16)
-        fill(ctx, topCap, radius: 5, color: brassGold)
-        stroke(ctx, topCap, radius: 5, color: inkBlack, width: 2.6)
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        let rimCol = release ? popYellow.copy(alpha: 0.65)! : popCyan.copy(alpha: 0.42)!
+        ctx.setStrokeColor(rimCol)
+        ctx.setLineWidth(3.0)
+        ctx.addPath(path)
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 
     private func drawSwirlingOrbsLayer(_ ctx: CGContext, domeCenter: CGPoint, domeRadius: CGFloat,
@@ -1323,24 +1210,9 @@ final class GachaCapsuleRenderer {
                                               angle: Double, time: Double,
                                               working: Bool, release: Bool, reducedMotion: Bool) {
         // 1. Recessed Dark Mechanical Gearbox Well behind the Hand-Wheel
-        circle(ctx, CGPoint(x: center.x + 4, y: center.y + 5), outerR + 12, inkBlack)
-        circle(ctx, center, outerR + 8, gunmetalLo)
-        ring(ctx, center, outerR + 8, brassDark, 4.0)
-
-        // Inner Counter-Rotating Secondary Brass Gear Teeth
-        let innerGearR = outerR * 0.62
-        let teethCount = 24
-        for i in 0..<teethCount {
-            let ta = Double(i) * (.pi * 2.0 / Double(teethCount)) - angle * 0.65
-            let p1 = CGPoint(x: center.x + CGFloat(cos(ta)) * (innerGearR - 6),
-                             y: center.y + CGFloat(sin(ta)) * (innerGearR - 6))
-            let p2 = CGPoint(x: center.x + CGFloat(cos(ta)) * (innerGearR + 9),
-                             y: center.y + CGFloat(sin(ta)) * (innerGearR + 9))
-            line(ctx, p1.x, p1.y, p2.x, p2.y, inkBlack, 8.5)
-            line(ctx, p1.x, p1.y, p2.x, p2.y, copperMid, 5.5)
-        }
-        ring(ctx, center, innerGearR, brassDark, 10.0)
-        ring(ctx, center, innerGearR, inkBlack, 2.5)
+        circle(ctx, CGPoint(x: center.x + 4, y: center.y + 5), outerR + 10, inkBlack)
+        circle(ctx, center, outerR + 6, gunmetalLo)
+        ring(ctx, center, outerR + 6, brassDark, 4.0)
 
         // 2. Steam Puffs & Electric Lightning Arcs around the Hand-Wheel when dispensing!
         for puff in steamPuffs {
@@ -1353,58 +1225,28 @@ final class GachaCapsuleRenderer {
         }
 
         if !reducedMotion && (working || release || crankAngularBoost > 0.5) {
-            drawWheelLightningArcs(ctx, center: center, radius: outerR - 6, time: time, release: release)
+            drawWheelLightningArcs(ctx, center: center, radius: outerR - 8, time: time, release: release)
         }
 
-        // 3. 6 Rotating Heavy Brass Spokes + Wooden/Brass Crank Handles
-        for s in 0..<6 {
-            let sa = angle + Double(s) * (.pi / 3.0)
-            let cosA = CGFloat(cos(sa))
-            let sinA = CGFloat(sin(sa))
-            let pStart = CGPoint(x: center.x + cosA * 28.0, y: center.y + sinA * 28.0)
-            let pEnd = CGPoint(x: center.x + cosA * (outerR - 14.0), y: center.y + sinA * (outerR - 14.0))
+        // 3. Rotate the Cel-Shaded 24K Gold-Brass 6-Spoke Ship-Wheel Sprite (`GachaCapsuleAsset.brassRotaryWheelSprite`) smoothly by `angle`!
+        let spriteSize: CGFloat = outerR * 2.28
+        ctx.saveGState()
+        ctx.translateBy(x: center.x, y: center.y)
+        ctx.rotate(by: angle)
+        drawCGImage(ctx, GachaCapsuleAsset.brassRotaryWheelSprite,
+                    in: CGRect(x: -spriteSize * 0.5, y: -spriteSize * 0.5, width: spriteSize, height: spriteSize))
+        ctx.restoreGState()
 
-            // Spoke shadow & brass body
-            line(ctx, pStart.x + 3, pStart.y + 3, pEnd.x + 3, pEnd.y + 3, inkBlack, 16.0)
-            line(ctx, pStart.x, pStart.y, pEnd.x, pEnd.y, inkBlack, 15.0)
-            line(ctx, pStart.x, pStart.y, pEnd.x, pEnd.y, brassGold, 10.0)
-            line(ctx, pStart.x, pStart.y, pEnd.x, pEnd.y, brassRim, 3.0)
-
-            // Outer protruding crank grip handle on each spoke
-            let handlePt = CGPoint(x: center.x + cosA * (outerR + 2.0), y: center.y + sinA * (outerR + 2.0))
-            circle(ctx, CGPoint(x: handlePt.x + 2, y: handlePt.y + 2), 12.0, inkBlack)
-            circle(ctx, handlePt, 11.0, s == 0 ? popRuby : brassGold)
-            circle(ctx, handlePt, 6.5, s == 0 ? popYellow : brassRim)
-            ring(ctx, handlePt, 11.0, inkBlack, 2.5)
-        }
-
-        // 4. Heavy 24K Brass Outer Flywheel Rim (`outerR`)
-        ring(ctx, CGPoint(x: center.x + 3, y: center.y + 4), outerR - 10, inkBlack, 22.0)
-        ring(ctx, center, outerR - 10, inkBlack, 21.0)
-        ring(ctx, center, outerR - 10, brassGold, 15.0)
-        ring(ctx, center, outerR - 14, brassRim, 3.5)
-        ring(ctx, center, outerR - 5, brassDark, 3.0)
-
-        // 18 Rotating Rivets on the Flywheel Rim
-        for rIdx in 0..<18 {
-            let ra = angle + Double(rIdx) * (.pi * 2.0 / 18.0)
-            let rp = CGPoint(x: center.x + CGFloat(cos(ra)) * (outerR - 10.0),
-                             y: center.y + CGFloat(sin(ra)) * (outerR - 10.0))
-            circle(ctx, rp, 3.2, inkBlack)
-            circle(ctx, rp, 1.9, rIdx % 3 == 0 ? popCyan : brassRim)
-        }
-
-        // 5. Center Brass & Plasma Hub Cap with Heroine Emblem
-        circle(ctx, CGPoint(x: center.x + 2, y: center.y + 3), 38.0, inkBlack)
-        circle(ctx, center, 36.0, brassDark)
-        circle(ctx, center, 31.0, brassGold)
-        ring(ctx, center, 36.0, inkBlack, 3.2)
-        ring(ctx, center, 26.0, release ? popYellow : popCyan, 2.8)
-        circle(ctx, center, 22.0, inkBlack)
+        // 4. Center Brass & Plasma Hub Cap Readout (`PULL` / `MAX!`)
+        circle(ctx, CGPoint(x: center.x + 1.5, y: center.y + 2.0), 27.0, inkBlack)
+        circle(ctx, center, 25.0, brassDark)
+        ring(ctx, center, 25.0, inkBlack, 2.6)
+        ring(ctx, center, 22.0, release ? popYellow : popCyan, 2.2)
+        circle(ctx, center, 19.5, inkBlack)
 
         let centerText = release ? "MAX!" : "PULL"
         Draw.centeredText(ctx, centerText, cx: Int(center.x), y: Int(center.y - 7),
-                          font: .monospacedSystemFont(ofSize: 12.0, weight: .heavy),
+                          font: .monospacedSystemFont(ofSize: 11.5, weight: .heavy),
                           color: release ? popYellow : popCyan)
     }
 

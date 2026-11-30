@@ -228,19 +228,45 @@ final class ClawCraneRenderer {
             return
         }
 
-        // 20 capsules arranged in two lush heaped layers across `x: 615..1430, y: 342..424`
+        // 22 capsules arranged in a lush, overlapping 3-layer 3D heap across `x: 610..1435, y: 310..438`
         // (leaving `x: 458..585` inside the glass pit as the internal drop chute mouth!).
-        // Every single one of the 9 `CrewPassAsset.cards` heroines appears multiple times!
-        let backRowXs: [CGFloat] = [632, 712, 792, 872, 952, 1032, 1112, 1192, 1272, 1352, 1418]
-        let frontRowXs: [CGFloat] = [664, 754, 844, 934, 1024, 1114, 1204, 1294, 1384]
+        // Every single one of the 9 `CrewPassAsset.cards` heroines appears multiple times with radius `40..46`!
+        let deepRowXs: [CGFloat]  = [650, 770, 895, 1020, 1145, 1270, 1390]
+        let midRowXs: [CGFloat]   = [615, 725, 835, 955, 1075, 1195, 1315, 1425]
+        let frontRowXs: [CGFloat] = [668, 764, 860, 956, 1052, 1148, 1244, 1340, 1418]
 
         var idCounter = 1
-        for (i, bx) in backRowXs.enumerated() {
-            let hIdx = i % 9
-            let by: CGFloat = 358.0 + CGFloat((i % 3) * 7 - 7)
-            let rad: CGFloat = (i % 2 == 0) ? 35.0 : 37.0
-            let rot = CGFloat(Double(i % 5 - 2) * 0.11)
-            let isStar = (i == 3 || i == 8)
+        for (k, dx) in deepRowXs.enumerated() {
+            let hIdx = (k + 2) % 9
+            let dy: CGFloat = 322.0 + CGFloat((k % 3) * 6 - 6)
+            let rad: CGFloat = 40.0 + CGFloat(k % 2) * 1.5
+            let rot = CGFloat(Double(k % 5 - 2) * 0.09)
+            let isStar = (k == 1 || k == 5)
+            capsules.append(PitCapsule(
+                id: idCounter,
+                heroineIndex: hIdx,
+                homeX: dx,
+                homeY: dy,
+                x: dx,
+                y: dy,
+                vx: 0,
+                vy: 0,
+                radius: rad,
+                rotation: rot,
+                isStarBlock: isStar,
+                isGrabbed: false,
+                isMagnetized: false,
+                highlightUntil: -10.0
+            ))
+            idCounter += 1
+        }
+
+        for (i, bx) in midRowXs.enumerated() {
+            let hIdx = (i + 5) % 9
+            let by: CGFloat = 368.0 + CGFloat((i % 3) * 7 - 5)
+            let rad: CGFloat = 42.0 + CGFloat(i % 2) * 2.0
+            let rot = CGFloat(Double(i % 5 - 2) * 0.08)
+            let isStar = (i == 3)
             capsules.append(PitCapsule(
                 id: idCounter,
                 heroineIndex: hIdx,
@@ -261,11 +287,11 @@ final class ClawCraneRenderer {
         }
 
         for (j, fx) in frontRowXs.enumerated() {
-            // Front row explicitly places all 9 heroines 0..8 right in the foreground!
+            // Front row explicitly places all 9 heroines 0..8 right in the foreground (`radius: 44..46`)!
             let hIdx = j % 9
-            let fy: CGFloat = 408.0 + CGFloat((j % 2) * 6 - 3)
-            let rad: CGFloat = (j % 2 == 0) ? 39.0 : 37.5
-            let rot = CGFloat(Double(j % 3 - 1) * 0.08)
+            let fy: CGFloat = 414.0 + CGFloat((j % 2) * 7 - 3)
+            let rad: CGFloat = (j % 2 == 0) ? 46.0 : 44.0
+            let rot = CGFloat(Double(j % 3 - 1) * 0.06)
             capsules.append(PitCapsule(
                 id: idCounter,
                 heroineIndex: hIdx,
@@ -938,15 +964,13 @@ final class ClawCraneRenderer {
         // Overhead Steel Gantry Rail (`x: 456..1458, y: 30..64`)
         drawOverheadGantryRail(ctx, time: time, release: release)
 
-        // Draw back-row capsules first, then front-row capsules, then grabbed/magnetized capsules on top!
-        let ungrabbedBack = capsules.filter { !$0.isGrabbed && !$0.isMagnetized && $0.homeY < 385.0 }
-        let ungrabbedFront = capsules.filter { !$0.isGrabbed && !$0.isMagnetized && $0.homeY >= 385.0 }
+        // Draw ungrabbed capsules sorted back-to-front by `homeY` for a lush 3D overlapping heap, then airborne capsules!
+        let ungrabbedHeap = capsules
+            .filter { !$0.isGrabbed && !$0.isMagnetized }
+            .sorted { $0.homeY < $1.homeY }
         let airborneCapsules = capsules.filter { $0.isGrabbed || $0.isMagnetized }
 
-        for cap in ungrabbedBack {
-            drawTranslucentHeroineCapsule(ctx, capsule: cap, time: time, isTargeted: cap.id == targetCapsuleID)
-        }
-        for cap in ungrabbedFront {
+        for cap in ungrabbedHeap {
             drawTranslucentHeroineCapsule(ctx, capsule: cap, time: time, isTargeted: cap.id == targetCapsuleID)
         }
 
@@ -954,21 +978,11 @@ final class ClawCraneRenderer {
         if clawPhase == .patrolAiming || clawPhase == .descending {
             let laserX = clawX
             line(ctx, laserX, clawY + 28, laserX, 432, popCyan.copy(alpha: 0.40)!, 1.8)
-            ring(ctx, CGPoint(x: laserX, y: clawTargetY), 42.0, popCyan.copy(alpha: 0.65)!, 2.0)
+            ring(ctx, CGPoint(x: laserX, y: clawTargetY), 46.0, popCyan.copy(alpha: 0.65)!, 2.2)
         }
 
-        // Draw airborne (grabbed / magnetized) capsules + Magnetic Overdrive lightning arcs!
-        for cap in airborneCapsules {
-            if cap.isMagnetized || release {
-                drawLightningArc(ctx, from: CGPoint(x: clawX, y: clawY + 10),
-                                 to: CGPoint(x: cap.x, y: cap.y),
-                                 color: popYellow, time: time)
-            }
-            drawTranslucentHeroineCapsule(ctx, capsule: cap, time: time, isTargeted: true)
-        }
-
-        // Draw the 3-Pronged 24K Gold-Brass & Neon-Cyan Mechanical Claw (`clawX`, `clawY`, `prongOpenAngle`, `swingAngle`)
-        drawMechanicalClawAssembly(ctx, time: time, release: release, critical: critical)
+        // Draw the high-detail `ClawCraneAsset.mechanicalClawSprite` & airborne capsules held inside its glowing pincers!
+        drawMechanicalClawAssembly(ctx, airborneCapsules: airborneCapsules, time: time, release: release, critical: critical)
 
         // Foreground Glass Specular Diagonal Reflection & Top Marquee Banner
         drawPitGlassHighlightsAndMarquee(ctx, state: state, time: time,
@@ -1009,69 +1023,111 @@ final class ClawCraneRenderer {
             rx += 36.0
         }
 
-        // Moving Motorized Gantry Trolley (`clawX`)
-        let trolleyRect = CGRect(x: clawX - 42, y: 28, width: 84, height: 38)
-        fill(ctx, trolleyRect, radius: 7, color: inkBlack)
-        gradient(ctx, trolleyRect.insetBy(dx: 2, dy: 2), colors: [brassRim, brassGold, brassDark])
-        stroke(ctx, trolleyRect, radius: 7, color: inkBlack, width: 3.0)
-
-        // Trolley wheels & core status light
-        circle(ctx, CGPoint(x: clawX - 26, y: 34), 6.0, gunmetalLo)
-        circle(ctx, CGPoint(x: clawX + 26, y: 34), 6.0, gunmetalLo)
-        circle(ctx, CGPoint(x: clawX, y: 47), 7.5, release ? popYellow : popCyan)
-        ring(ctx, CGPoint(x: clawX, y: 47), 9.5, inkBlack, 2.0)
+        // Moving Motorized Gantry Carriage Dock (`clawX`)
+        let dockRect = CGRect(x: clawX - 52, y: 30, width: 104, height: 32)
+        fill(ctx, dockRect, radius: 6, color: inkBlack)
+        gradient(ctx, dockRect.insetBy(dx: 2, dy: 2), colors: [brassRim, brassGold, brassDark])
+        stroke(ctx, dockRect, radius: 6, color: inkBlack, width: 2.8)
+        circle(ctx, CGPoint(x: clawX - 36, y: 46), 4.0, popCyan)
+        circle(ctx, CGPoint(x: clawX + 36, y: 46), 4.0, popCyan)
     }
 
     /**
-     * Draws a heavy 3-pronged 24K Gold-Brass & Neon-Cyan Mechanical Claw with coiled power cable and pendulum swing.
+     * Draws the cel-shaded 24K Gold-Brass & Neon-Cyan Mechanical Claw (`ClawCraneAsset.mechanicalClawSprite`)
+     * tilting with `swingAngle`, plus coiled power cables, animated glowing energy pincers, and any grabbed capsules.
      */
-    private func drawMechanicalClawAssembly(_ ctx: CGContext, time: Double, release: Bool, critical: Bool) {
-        let anchorPt = CGPoint(x: clawX, y: 66.0)
+    private func drawMechanicalClawAssembly(_ ctx: CGContext, airborneCapsules: [PitCapsule],
+                                            time: Double, release: Bool, critical: Bool) {
+        let anchorPt = CGPoint(x: clawX, y: 58.0)
 
-        // Glowing coiled power cable + steel hoist wire from trolley (`y=66`) down to claw hub (`clawX, clawY`)
-        let cableLen = max(12.0, clawY - anchorPt.y)
-        let coils = max(4, Int(cableLen / 16.0))
+        // Glowing coiled power cable + steel hoist wire from gantry rail (`y=58`) down to claw carriage (`clawX, clawY - 46`)
+        let cableEndY = max(68.0, clawY - 42.0)
+        let cableLen = max(10.0, cableEndY - anchorPt.y)
+        let coils = max(4, Int(cableLen / 15.0))
         let coilPath = CGMutablePath()
         coilPath.move(to: anchorPt)
         for c in 1...coils {
             let u = CGFloat(c) / CGFloat(coils)
             let cy = anchorPt.y + cableLen * u
-            let side: CGFloat = (c % 2 == 0 ? 11.0 : -11.0)
+            let side: CGFloat = (c % 2 == 0 ? 12.0 : -12.0)
             let cx = clawX + sin(swingAngle) * (cableLen * u * 0.25) + side
             coilPath.addLine(to: CGPoint(x: cx, y: cy))
         }
-        ctx.setStrokeColor((release ? popYellow : popPink).copy(alpha: 0.85)!)
-        ctx.setLineWidth(3.2)
+        ctx.setStrokeColor((release ? popYellow : popPink).copy(alpha: 0.88)!)
+        ctx.setLineWidth(3.4)
         ctx.addPath(coilPath)
         ctx.strokePath()
 
-        // Center tension steel cable
-        line(ctx, anchorPt.x, anchorPt.y, clawX, clawY, comicWhite, 2.4)
+        // Twin heavy hydraulic hoist rods + center steel tension cable
+        line(ctx, anchorPt.x - 16, anchorPt.y, clawX - 16, cableEndY + 8, brassGold, 3.2)
+        line(ctx, anchorPt.x + 16, anchorPt.y, clawX + 16, cableEndY + 8, brassGold, 3.2)
+        line(ctx, anchorPt.x, anchorPt.y, clawX, cableEndY + 8, comicWhite, 2.4)
 
-        // Rotate the claw assembly around `(clawX, clawY)` by `swingAngle`
+        let hubColor = release ? popYellow : (critical ? popPink : popCyan)
+        let isClamping = (clawPhase == .grabbing || clawPhase == .lifting || clawPhase == .carryingToChute)
+
+        // 1. Draw the high-detail `ClawCraneAsset.mechanicalClawSprite` tilting around `(clawX, clawY)` by `swingAngle`
         ctx.saveGState()
         ctx.translateBy(x: clawX, y: clawY)
         ctx.rotate(by: swingAngle)
 
-        // Upper hydraulic cylinder & brass crown hub
-        let cylRect = CGRect(x: -18, y: -16, width: 36, height: 28)
-        gradient(ctx, cylRect, colors: [brassRim, brassGold, brassDark])
-        stroke(ctx, cylRect, radius: 7, color: inkBlack, width: 3.0)
+        if let clawImg = ClawCraneAsset.mechanicalClawSprite {
+            // Dynamically breathe horizontal width slightly with `prongOpenAngle` so the 3 cel-shaded prongs visibly open & clamp!
+            let spreadScaleX: CGFloat = 0.90 + prongOpenAngle * 0.28
+            let spriteW: CGFloat = 216.0 * spreadScaleX
+            let spriteH: CGFloat = 188.0
+            let spriteRect = CGRect(x: -spriteW * 0.5, y: -92.0, width: spriteW, height: spriteH)
+            drawCGImage(ctx, clawImg, in: spriteRect)
 
-        let hubColor = release ? popYellow : (critical ? popPink : popCyan)
-        circle(ctx, CGPoint(x: 0, y: -2), 9.0, hubColor)
-        ring(ctx, CGPoint(x: 0, y: -2), 11.0, inkBlack, 2.2)
+            // Pulsing hexagonal energy core glow over the claw hub (`y: -14`)
+            let corePulse = CGFloat(0.55 + 0.45 * sin(time * 9.0))
+            circle(ctx, CGPoint(x: 0, y: -14), 16.0 + corePulse * 4.0, hubColor.copy(alpha: 0.32)!)
+            ring(ctx, CGPoint(x: 0, y: -14), 18.0, hubColor.copy(alpha: 0.85)!, 2.2)
 
-        // Left, Right, and Center-Back Articulated Mechanical Prongs
-        let spread = prongOpenAngle
-        drawClawProng(ctx, side: -1.0, openAngle: spread, glowCol: hubColor)
-        drawClawProng(ctx, side: 1.0, openAngle: spread, glowCol: hubColor)
+            // Animated glowing energy pincers & plasma grip arcs between the 3 claw tips when grabbing/carrying!
+            let tipSpreadX: CGFloat = 54.0 * spreadScaleX
+            let tipY: CGFloat = 82.0
+            let leftTip = CGPoint(x: -tipSpreadX, y: tipY)
+            let rightTip = CGPoint(x: tipSpreadX, y: tipY)
+            let centerTip = CGPoint(x: 0, y: tipY + 4.0)
 
-        // Center third prong vertical spine
-        line(ctx, 0, 12, 0, 42 + spread * 14.0, brassGold, 5.5)
-        circle(ctx, CGPoint(x: 0, y: 42 + spread * 14.0), 4.5, hubColor)
+            circle(ctx, leftTip, isClamping ? 6.5 : 4.5, hubColor.copy(alpha: 0.85)!)
+            circle(ctx, rightTip, isClamping ? 6.5 : 4.5, hubColor.copy(alpha: 0.85)!)
+            circle(ctx, centerTip, isClamping ? 6.5 : 4.5, popYellow.copy(alpha: 0.85)!)
 
+            if isClamping || release {
+                // Curved neon energy field cradling the capsule between the left & right pincers
+                let gripArc = CGMutablePath()
+                gripArc.move(to: leftTip)
+                gripArc.addQuadCurve(to: rightTip, control: CGPoint(x: 0, y: tipY + 26.0))
+                ctx.setStrokeColor((release ? popYellow : popCyan).copy(alpha: 0.80)!)
+                ctx.setLineWidth(3.0)
+                ctx.addPath(gripArc)
+                ctx.strokePath()
+            }
+        } else {
+            // Fallback procedural claw if asset fails to decode
+            let spread = prongOpenAngle
+            drawClawProng(ctx, side: -1.0, openAngle: spread, glowCol: hubColor)
+            drawClawProng(ctx, side: 1.0, openAngle: spread, glowCol: hubColor)
+        }
         ctx.restoreGState()
+
+        // 2. Draw airborne (grabbed / magnetized) heroine capsules held right inside the claw's glowing pincer cavity!
+        for cap in airborneCapsules {
+            if cap.isMagnetized || release {
+                drawLightningArc(ctx, from: CGPoint(x: clawX, y: clawY - 8),
+                                 to: CGPoint(x: cap.x, y: cap.y),
+                                 color: popYellow, time: time)
+            }
+            drawTranslucentHeroineCapsule(ctx, capsule: cap, time: time, isTargeted: true)
+        }
+
+        // 3. Forefront energy clamp ring when holding a capsule
+        if isClamping, let grabbedCap = airborneCapsules.first(where: { $0.isGrabbed }) {
+            ring(ctx, CGPoint(x: grabbedCap.x, y: grabbedCap.y), grabbedCap.radius + 3.5,
+                 (release ? popYellow : popCyan).copy(alpha: 0.75)!, 2.4)
+        }
     }
 
     private func drawClawProng(_ ctx: CGContext, side: CGFloat, openAngle: CGFloat, glowCol: CGColor) {
@@ -1139,44 +1195,41 @@ final class ClawCraneRenderer {
             drawCGImage(ctx, card.image, in: portRect)
             ctx.restoreGState()
         } else {
-            // Translucent Gacha Capsule Sphere:
-            // 1) Bottom colored hemisphere + dark inner backing
-            circle(ctx, .zero, r, inkBlack.copy(alpha: 0.88)!)
-            let botHalf = CGRect(x: -r, y: 0, width: r * 2.0, height: r)
-            ctx.saveGState()
-            ctx.addEllipse(in: CGRect(x: -r, y: -r, width: r * 2.0, height: r * 2.0))
-            ctx.clip()
-            fill(ctx, botHalf, radius: 0, color: brandCol.copy(alpha: 0.55)!)
+            // 3D Translucent Glossy Gacha Capsule Sphere:
+            // 1) Deep inner backing + brand-colored lower hemisphere glow
+            circle(ctx, .zero, r * 0.96, inkBlack.copy(alpha: 0.90)!)
+            circle(ctx, .zero, r * 0.92, brandCol.copy(alpha: 0.24)!)
 
-            // 2) Real `CrewPassAsset.card(at: capsule.heroineIndex).image` portrait inside the capsule!
-            let portraitR = r * 0.78
-            let portraitRect = CGRect(x: -portraitR, y: -portraitR - 2, width: portraitR * 2.0, height: portraitR * 2.15)
+            // 2) Real `CrewPassAsset.card(at: capsule.heroineIndex).image` portrait clearly visible inside the capsule
+            //    with NO horizontal black bar cutting across the heroine's face!
+            let portraitR = r * 0.86
+            let portraitRect = CGRect(x: -portraitR, y: -portraitR - 3, width: portraitR * 2.0, height: portraitR * 2.15)
             ctx.saveGState()
             ctx.addEllipse(in: CGRect(x: -portraitR, y: -portraitR, width: portraitR * 2.0, height: portraitR * 2.0))
             ctx.clip()
             drawCGImage(ctx, card.image, in: portraitRect)
             ctx.restoreGState()
-            ring(ctx, .zero, portraitR, comicWhite.copy(alpha: 0.75)!, 1.5)
 
-            // 3) Equator capsule seam ring
-            line(ctx, -r, 2, r, 2, inkBlack, 3.0)
-            line(ctx, -r + 2, 2, r - 2, 2, brandCol, 1.6)
-            ctx.restoreGState()
+            // 3) Composite the high-detail `ClawCraneAsset.glassCapsuleOverlay` 3D glass dome & lower metallic cradle on top!
+            if let glassDome = ClawCraneAsset.glassCapsuleOverlay {
+                let domeRect = CGRect(x: -r * 1.03, y: -r * 1.03, width: r * 2.06, height: r * 2.06)
+                drawCGImage(ctx, glassDome, in: domeRect)
+            } else {
+                // Specular glass crescent fallback
+                let specRect = CGRect(x: -r * 0.62, y: -r * 0.72, width: r * 0.78, height: r * 0.36)
+                ctx.saveGState()
+                ctx.rotate(by: -0.35)
+                fill(ctx, specRect, radius: r * 0.18, color: comicWhite.copy(alpha: 0.52)!)
+                ctx.restoreGState()
+            }
 
-            // 4) Glossy translucent glass dome rim & specular crescent highlight
-            ring(ctx, .zero, r, inkBlack, 3.4)
-            ring(ctx, .zero, r - 1.5, isHighlighted ? popYellow : brandCol, isHighlighted ? 2.8 : 2.2)
-
-            // Specular glass crescent on top-left of sphere
-            let specRect = CGRect(x: -r * 0.62, y: -r * 0.72, width: r * 0.78, height: r * 0.36)
-            ctx.saveGState()
-            ctx.rotate(by: -0.35)
-            fill(ctx, specRect, radius: r * 0.18, color: comicWhite.copy(alpha: 0.52)!)
-            ctx.restoreGState()
+            // 4) Brand-colored neon rim highlight around the sphere
+            ring(ctx, .zero, r, inkBlack, 3.0)
+            ring(ctx, .zero, r - 1.5, isHighlighted ? popYellow : brandCol.copy(alpha: 0.90)!, isHighlighted ? 2.8 : 2.0)
         }
 
-        // Mini heroine code tag (`1·GM`, `2·CL`, .. `9·DB`) at bottom of capsule
-        let tagRect = CGRect(x: -24, y: r - 15, width: 48, height: 15)
+        // Mini heroine code tag (`1·GM`, `2·CL`, .. `9·DB`) nestled on the bottom cradle rim
+        let tagRect = CGRect(x: -24, y: r - 14, width: 48, height: 15)
         fill(ctx, tagRect, radius: 4, color: inkBlack.copy(alpha: 0.92)!)
         stroke(ctx, tagRect, radius: 4, color: isHighlighted ? popYellow : brandCol, width: 1.3)
         Draw.centeredText(ctx, "\(capsule.heroineIndex + 1)·\(card.code)",
@@ -1377,78 +1430,44 @@ final class ClawCraneRenderer {
 
     private func drawArcadeJoystickAndCatchButton(_ ctx: CGContext, time: Double,
                                                   release: Bool, reducedMotion: Bool) {
-        let ctrlDeckRect = CGRect(x: 1498, y: 322, width: 392, height: 136)
-        gradient(ctx, ctrlDeckRect, colors: [gunmetalHi, gunmetalLo])
-        stroke(ctx, ctrlDeckRect, radius: 10, color: brassGold, width: 2.5)
-
-        // Left side of control deck (`center: (1592, 404)`): Animated 3D Arcade Ball-Top Joystick
-        let joyBase = CGPoint(x: 1592, y: 412)
-        // Compute joystick tilt angle in sync with claw movement & state
-        let joyTiltX: CGFloat
-        let joyTiltY: CGFloat
-        if reducedMotion {
-            joyTiltX = 0
-            joyTiltY = 0
-        } else {
-            switch clawPhase {
-            case .patrolAiming:
-                let dir: CGFloat = abs(clawTargetX - clawX) > 6.0 ? (clawTargetX > clawX ? 1.0 : -1.0) : CGFloat(sin(time * 3.0) * 0.4)
-                joyTiltX = dir * 18.0
-                joyTiltY = 0
-            case .descending, .grabbing:
-                joyTiltX = 0
-                joyTiltY = 14.0
-            case .lifting:
-                joyTiltX = 0
-                joyTiltY = -14.0
-            case .carryingToChute:
-                joyTiltX = -20.0
-                joyTiltY = 0
-            case .slipDrop, .droppingInChute:
-                joyTiltX = CGFloat(sin(time * 16.0) * 10.0)
-                joyTiltY = 8.0
-            }
-        }
-
-        // Joystick chrome dust-washer & recessed gate
-        circle(ctx, joyBase, 34.0, inkBlack)
-        ring(ctx, joyBase, 34.0, brassGold, 3.0)
-        circle(ctx, joyBase, 22.0, gunmetalHi)
-
-        // Steel shaft + glossy neon ball top
-        let ballCenter = CGPoint(x: joyBase.x + joyTiltX, y: joyBase.y - 44.0 + joyTiltY)
-        line(ctx, joyBase.x, joyBase.y, ballCenter.x, ballCenter.y, inkBlack, 11.0)
-        line(ctx, joyBase.x, joyBase.y, ballCenter.x, ballCenter.y, comicWhite, 6.0)
-
-        let ballColor = release ? popYellow : popPink
-        circle(ctx, ballCenter, 22.0, ballColor)
-        ring(ctx, ballCenter, 22.0, inkBlack, 3.5)
-        circle(ctx, CGPoint(x: ballCenter.x - 6, y: ballCenter.y - 7), 6.5, comicWhite.copy(alpha: 0.75)!)
-
-        Draw.centeredText(ctx, "3D JOYSTICK", cx: Int(joyBase.x), y: 438,
-                          font: .monospacedSystemFont(ofSize: 10.0, weight: .bold), color: popCyan)
-
-        // Right side of control deck (`center: (1772, 392)`): Big Glowing `CATCH!` Arcade Push-Button
+        let ctrlDeckRect = CGRect(x: 1494, y: 316, width: 400, height: 146)
         let isPressed = (time < buttonPressUntil) || clawPhase == .descending || clawPhase == .grabbing || release
-        let pressY: CGFloat = isPressed ? 6.0 : 0.0
 
-        let btnBezel = CGRect(x: 1688, y: 364, width: 174, height: 64)
-        fill(ctx, btnBezel, radius: 32, color: inkBlack)
-        stroke(ctx, btnBezel, radius: 32, color: brassGold, width: 3.5)
+        if let deckSprite = ClawCraneAsset.joystickDeckSprite {
+            // High-detail cel-shaded 3D Arcade Control Deck (`ClawCraneAsset.joystickDeckSprite`)
+            drawCGImage(ctx, deckSprite, in: ctrlDeckRect)
 
-        let btnCap = CGRect(x: 1696, y: 354 + pressY, width: 158, height: 54)
-        let btnCol = isPressed ? popYellow : popCyan
-        fill(ctx, btnCap, radius: 27, color: btnCol)
-        stroke(ctx, btnCap, radius: 27, color: inkBlack, width: 3.5)
-        stroke(ctx, btnCap.insetBy(dx: 4, dy: 4), radius: 23, color: comicWhite.copy(alpha: 0.80)!, width: 2.0)
+            // Dynamic directional gate & ball-top glow synced with claw movement (`x: 1622, y: 364`)
+            let joyGateCenter = CGPoint(x: 1622, y: 400)
+            let joyBallCenter = CGPoint(x: 1622, y: 356)
+            let activeDirCol = release ? popYellow : popCyan
+            ring(ctx, joyGateCenter, 36.0, activeDirCol.copy(alpha: 0.45)!, 2.2)
+            if clawPhase != .patrolAiming || release {
+                circle(ctx, joyBallCenter, 28.0, (release ? popYellow : popPink).copy(alpha: 0.24)!)
+            }
 
-        Draw.centeredText(ctx, isPressed ? "⚡ CATCHING! ⚡" : "🔴 CATCH! 下爪",
-                          cx: Int(btnCap.midX), y: Int(btnCap.midY - 8),
-                          font: .systemFont(ofSize: 15.0, weight: .bold),
-                          color: inkBlack)
-
-        Draw.centeredText(ctx, "AI TOOL PULSE SYNC", cx: Int(btnBezel.midX), y: 436,
-                          font: .monospacedSystemFont(ofSize: 10.0, weight: .bold), color: popYellow)
+            // Dynamic glowing ring & action label on the heavy brass CATCH push-button (`center: (1764, 386)`)
+            let btnCenter = CGPoint(x: 1764, y: 386)
+            if isPressed {
+                circle(ctx, btnCenter, 44.0, popYellow.copy(alpha: 0.35)!)
+                ring(ctx, btnCenter, 46.0, popYellow, 3.0)
+            }
+            chamferPlaque(ctx, CGRect(x: 1692, y: 432, width: 192, height: 24),
+                          text: isPressed ? "⚡ CATCHING! 强力下爪 ⚡" : "🔴 CATCH! 脉冲抓捕",
+                          fillCol: isPressed ? popYellow : inkBlack,
+                          borderCol: isPressed ? inkBlack : popPink,
+                          textCol: isPressed ? inkBlack : popYellow,
+                          size: 10.5)
+            chamferPlaque(ctx, CGRect(x: 1502, y: 432, width: 178, height: 24),
+                          text: "🕹️ 3D ARCADE STICK",
+                          fillCol: inkBlack,
+                          borderCol: popCyan,
+                          textCol: popCyan,
+                          size: 10.5)
+        } else {
+            gradient(ctx, ctrlDeckRect, colors: [gunmetalHi, gunmetalLo])
+            stroke(ctx, ctrlDeckRect, radius: 10, color: brassGold, width: 2.5)
+        }
     }
 
     // MARK: - Holographic Heroine Card Helper (`CrewPassAsset.Card`)

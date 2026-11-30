@@ -1,23 +1,107 @@
-// CyberBartenderRenderer.swift — Theme 2: VA-11 Hall-A Cyberpunk Bartender Lounge & Project Cockpit
+// CyberBartenderRenderer.swift — Theme 2: VA-11 Hall-A / Hi-Fi Rush Interactive Cyberpunk Bartender Arcade Game
 //
-// Full-screen 1920 × 480 real-time cyberpunk lounge combining:
-//   1. Hand-crafted VA-11 Hall-A bar backdrop (`CyberBartenderAsset.loungeBackdrop`) with 5 seated AI heroines,
-//      cleaned top holographic project monitors, cleaned comic speech bubbles, and retro neon Jukebox
-//   2. Live 5-Seat Project Cockpit + All 9 AI Crew Pass Heroines (`CrewPassAsset.cards`) rotation & portrait badges
-//   3. Crisp real-time Chinese/monospaced Project Names, Status Lines, and Segmented Neon Progress Bars inside
-//      the 5 top holographic monitors
-//   4. Dynamic witty Chinese dialogue inside the 5 white comic speech bubbles (reflecting waiting/working/erupting
-//      states + character signature lines from `ai-crew-pass`)
-//   5. Fizzy rising neon bubbles & shimmering liquid levels inside the 5 bar counter cocktail glasses + bottom-center
-//      Bar Order / Combo Ticker Plaque with `CyberBartenderAsset.shakerEmblem`
-//   6. Live 10-band neon equalizer spectrum + floating musical notes (`♪ ♫`) inside the far-right Retro Jukebox
-//   7. Diagonal neon rain streaks and flickering city neon reflections outside the left cyberpunk window
+// Full-screen 1920 × 480 real-time cyberpunk bartender arcade game combining:
+//   1. Hand-crafted VA-11 Hall-A bar backdrop (`CyberBartenderAsset.loungeBackdrop`) with rainy neon window,
+//      5 bar counter seats, 5 cleaned top holographic project monitors, 5 cleaned comic speech bubbles, and retro Jukebox
+//   2. Multi-Pose Cyber-Neko Bartender Sprite Switching (`bartenderSprite` Pouring/Measuring, `bartenderShakeSprite`
+//      Vigorous High-Speed Shaker Blur with flying ice crystals, `bartenderSlideServeSprite` Cool Wink & Slide-Serve!)
+//   3. Physical Sliding Neon Cocktails Along the Bar Counter (`SlidingCocktail` physics from `x = 1280 -> 380`
+//      with `Martini`, `Old Fashioned`, `Layered Rainbow Margarita`, `24K Golden Chalice`, liquid sloshing tilt,
+//      trailing ice/neon sparkles, and `+350 TIPS! 🍸` popups on delivery!)
+//   4. 9-Heroine VIP Patron Booth at the Left Bar Counter (`CrewPassAsset.cards`: 双子猫娘 GM, 暖橘娘 CL, 白龙娘 GPT,
+//      鲸鱼娘 DS, 千问娘 QW, 月白娘 KM, 阔耳狐娘 GL, 金发娘 GK, 豆包 DB) ordering signature drinks (`"来一杯 双子星冰萃!"`,
+//      `"再来一杯 满能量特调!"`) and reacting with `💖 DELICIOUS! GOOD TASTE!` hearts when a sliding cocktail arrives!
+//   5. Live 5-Seat Project Cockpit + Fizzy Counter Glasses + Bottom Bar Order Ticker Plaque + Retro Jukebox 10-Band Equalizer
+//
+// @author liuyuxiang
 
 import AppKit
 import CoreGraphics
 import Foundation
 
 final class CyberBartenderRenderer {
+    // MARK: - Interactive Bartender Arcade State
+
+    private enum BartenderPose {
+        case pourMeasure
+        case vigorousShake
+        case slideServe
+    }
+
+    private enum CocktailGlassKind: Int, CaseIterable {
+        case martini = 0
+        case oldFashioned = 1
+        case layeredRainbowMargarita = 2
+        case goldenChalice24K = 3
+
+        var title: String {
+            switch self {
+            case .martini:                 return "Martini · 星云马天尼"
+            case .oldFashioned:            return "Old Fashioned · 琥珀古典杯"
+            case .layeredRainbowMargarita: return "Rainbow Margarita · 霓虹分层玛格丽特"
+            case .goldenChalice24K:        return "24K Golden Chalice · 满能黄金圣杯"
+            }
+        }
+    }
+
+    private struct SlidingCocktail {
+        var x: CGFloat
+        var y: CGFloat
+        var vx: CGFloat
+        var targetX: CGFloat
+        var kind: CocktailGlassKind
+        var targetHeroineIdx: Int
+        var primaryColor: (r: Double, g: Double, b: Double)
+        var sloshPhase: Double
+        var sloshAmp: Double
+        var age: Double = 0.0
+    }
+
+    private struct BartenderSparkle {
+        var x: CGFloat
+        var y: CGFloat
+        var vx: CGFloat
+        var vy: CGFloat
+        var size: CGFloat
+        var isIceCube: Bool
+        var colorKind: Int
+        var age: Double = 0.0
+        let duration: Double
+    }
+
+    private struct DeliveryTipPopup {
+        var x: CGFloat
+        var y: CGFloat
+        var vy: CGFloat
+        var tipText: String
+        var reactionText: String
+        var heroineIdx: Int
+        var isGoldenOverdrive: Bool
+        var age: Double = 0.0
+        let duration: Double = 1.45
+    }
+
+    private var lastAnimTime: Double = 0.0
+    private var lastObservedTotalCalls: Int = 0
+    private var lastObservedEnergy: Int = 0
+    private var lastActionTime: Double = -10.0
+    private var lastActionCategory: AgentToolCategory = .read
+    private var autoMixTimer: Double = 0.0
+    private var mixStepCounter: Int = 0
+
+    private var slidingCocktails: [SlidingCocktail] = []
+    private var sparkles: [BartenderSparkle] = []
+    private var tipPopups: [DeliveryTipPopup] = []
+
+    // VIP Patron Booth state on the left bar counter (x ≈ 240..430)
+    private var vipPatronCardIndex: Int = 0
+    private var vipPatronSwitchTimer: Double = 0.0
+    private var vipDeliciousAge: Double = 99.0
+    private var totalTipsEarned: Int = 1400
+    private var totalDrinksServed: Int = 4
+
+    // MARK: - Palette
+
     private let inkBlack   = CGColor(red: 0.035, green: 0.028, blue: 0.055, alpha: 1)
     private let panelDark  = CGColor(red: 0.070, green: 0.055, blue: 0.130, alpha: 0.94)
     private let comicWhite = CGColor(red: 0.992, green: 0.984, blue: 0.960, alpha: 1)
@@ -48,7 +132,7 @@ final class CyberBartenderRenderer {
     private static let seats: [SeatLayout] = [
         SeatLayout(
             index: 0,
-            defaultCardIndex: 0, // 1·GM 双子猫娘
+            defaultCardIndex: 0,
             screenRect: CGRect(x: 342, y: 25, width: 190, height: 85),
             bubbleRect: CGRect(x: 186, y: 95, width: 154, height: 64),
             glassRect:  CGRect(x: 504, y: 292, width: 46, height: 42),
@@ -57,7 +141,7 @@ final class CyberBartenderRenderer {
         ),
         SeatLayout(
             index: 1,
-            defaultCardIndex: 1, // 2·CL 暖橘娘
+            defaultCardIndex: 1,
             screenRect: CGRect(x: 604, y: 25, width: 190, height: 85),
             bubbleRect: CGRect(x: 530, y: 112, width: 154, height: 66),
             glassRect:  CGRect(x: 728, y: 306, width: 44, height: 38),
@@ -66,7 +150,7 @@ final class CyberBartenderRenderer {
         ),
         SeatLayout(
             index: 2,
-            defaultCardIndex: 2, // 3·GPT 白龙娘
+            defaultCardIndex: 2,
             screenRect: CGRect(x: 872, y: 25, width: 192, height: 85),
             bubbleRect: CGRect(x: 806, y: 120, width: 144, height: 62),
             glassRect:  CGRect(x: 882, y: 232, width: 32, height: 38),
@@ -75,7 +159,7 @@ final class CyberBartenderRenderer {
         ),
         SeatLayout(
             index: 3,
-            defaultCardIndex: 3, // 4·DS 鲸鱼娘
+            defaultCardIndex: 3,
             screenRect: CGRect(x: 1152, y: 25, width: 192, height: 85),
             bubbleRect: CGRect(x: 1116, y: 121, width: 123, height: 62),
             glassRect:  CGRect(x: 1144, y: 308, width: 38, height: 36),
@@ -84,7 +168,7 @@ final class CyberBartenderRenderer {
         ),
         SeatLayout(
             index: 4,
-            defaultCardIndex: 7, // 8·GK 金发娘
+            defaultCardIndex: 7,
             screenRect: CGRect(x: 1422, y: 25, width: 192, height: 85),
             bubbleRect: CGRect(x: 1397, y: 125, width: 110, height: 50),
             glassRect:  CGRect(x: 1476, y: 318, width: 42, height: 22),
@@ -93,17 +177,17 @@ final class CyberBartenderRenderer {
         ),
     ]
 
-    // Signature lines for all 9 AI Crew Pass heroines (from fanhuayishiy/ai-crew-pass)
-    private static let signatureQuotes: [(line1: String, line2: String)] = [
-        ("认真思考，偶尔摸鱼～", "喵呜！这杯紫猫特调超赞✨"), // 0: 双子猫娘 (GM)
-        ("把复杂的问题一点点说清", "周五前一定稳稳发版上线！"), // 1: 暖橘娘 (CL)
-        ("今天也在努力装作很懂✨", "数据表明成功率高达 98.7%"), // 2: 白龙娘 (GPT)
-        ("潜入深海，打捞每一行灵感", "电子蓝鲸也会梦见沙丁鱼吗？"), // 3: 鲸鱼娘 (DS)
-        ("通义万象，千问不倒～", "来杯杭州桂花赛博冷萃吧☕"),   // 4: 千问娘 (QW)
-        ("抬头看星星，低头捡灵感✨", "长文本特调，一口气读完！"), // 5: 月白娘 (KM)
-        ("清言巧语，智谱新篇～", "大耳朵捕捉到主人的新需求啦"), // 6: 阔耳狐娘 (GLM)
-        ("ERROR 404: 加班动力未找到", "哼，才不是特意为你调的酒！"), // 7: 金发娘 (GK)
-        ("元气满满，随时待命出击！", "甜甜的豆包特调来咯～🍹"),     // 8: 豆包 (DB)
+    // Signature lines & VIP bar orders for all 9 AI Crew Pass heroines
+    private static let signatureQuotes: [(line1: String, line2: String, orderPrompt: String, drinkShort: String)] = [
+        ("认真思考，偶尔摸鱼～", "喵呜！这杯紫猫特调超赞✨", "来一杯 双子星冰萃!", "双子星冰萃"),
+        ("把复杂的问题一点点说清", "周五前一定稳稳发版上线！", "来一杯 暖橘琥珀古典!", "暖橘琥珀酒"),
+        ("今天也在努力装作很懂✨", "数据表明成功率高达 98.7%", "再来一杯 满能量特调!", "白龙满能杯"),
+        ("潜入深海，打捞每一行灵感", "电子蓝鲸也会梦见沙丁鱼吗？", "来一杯 深海极光冰饮!", "深海极光杯"),
+        ("通义万象，千问不倒～", "来杯杭州桂花赛博冷萃吧☕", "来一杯 桂花霓虹玛格丽特!", "桂花霓虹杯"),
+        ("抬头看星星，低头捡灵感✨", "长文本特调，一口气读完！", "再来一杯 月白银河马天尼!", "月白银河杯"),
+        ("清言巧语，智谱新篇～", "大耳朵捕捉到主人的新需求啦", "来一杯 阔耳狐火焰特调!", "赤狐火焰杯"),
+        ("ERROR 404: 加班动力未找到", "哼，才不是特意为你调的酒！", "再来一杯 24K黄金圣杯!", "黄金圣杯"),
+        ("元气满满，随时待命出击！", "甜甜的豆包特调来咯～🍹", "来一杯 元气彩虹果味酒!", "彩虹果味杯"),
     ]
 
     private static let fallbackProjects: [String] = [
@@ -115,7 +199,11 @@ final class CyberBartenderRenderer {
               audioPlaying: Bool, demo: Bool, reducedMotion: Bool) {
         let state = scene.state
         let t = state.animationTime
+        let dt = max(0.0, min(0.15, t - lastAnimTime))
+        lastAnimTime = t
+
         let release = state.phase == .erupting
+        let critical = state.phase == .critical
         let working = agents.contains { $0.isWorking }
         let anyWaiting = agents.contains { $0.waiting }
         let pressure = release ? max(0, 1 - state.phaseTime / AgentStageState.eruptionDuration)
@@ -130,7 +218,30 @@ final class CyberBartenderRenderer {
         // 3. Assign the 5 Bar Seats to live `agents` + rotate all 9 AI Crew Pass heroines
         let seatBindings = buildSeatBindings(agents: agents, state: state, time: t)
 
-        // 4. Draw the 5 Top Holographic Project Screens & 5 Comic Speech Bubbles
+        // 4. Advance Bartender Pose Choreography, VIP Patron Orders & Sliding Cocktail Physics
+        updateBartenderSimulation(
+            dt: dt,
+            time: t,
+            agents: agents,
+            seatBindings: seatBindings,
+            state: state,
+            working: working,
+            critical: critical,
+            release: release,
+            demo: demo,
+            reducedMotion: reducedMotion
+        )
+
+        let currentPose = resolveBartenderPose(
+            time: t,
+            state: state,
+            working: working,
+            release: release,
+            demo: demo,
+            reducedMotion: reducedMotion
+        )
+
+        // 5. Draw the 5 Top Holographic Project Screens & 5 Comic Speech Bubbles
         for (seat, binding) in zip(Self.seats, seatBindings) {
             drawHolographicProjectScreen(
                 ctx,
@@ -151,7 +262,7 @@ final class CyberBartenderRenderer {
             )
         }
 
-        // 5. Live Glowing Cocktail Glasses on the Counter + Bottom-Center Bar Order & 9-Heroine Roster Plaque
+        // 6. Fizzy Glowing Cocktail Glasses on the Counter
         drawCounterCocktailGlasses(
             ctx,
             seatBindings: seatBindings,
@@ -161,17 +272,49 @@ final class CyberBartenderRenderer {
             release: release,
             reducedMotion: reducedMotion
         )
+
+        // 7. Left VIP Patron Order Booth (All 9 `CrewPassAsset.cards` rotating VIP customers + DELICIOUS reactions!)
+        drawVIPPatronOrderBooth(
+            ctx,
+            time: t,
+            state: state,
+            release: release,
+            reducedMotion: reducedMotion
+        )
+
+        // 8. Multi-Pose Cyber-Neko Bartender Station (x ≈ 1245..1615) + Shaker Blur Trails & Ice Cubes
+        drawMultiPoseCyberBartender(
+            ctx,
+            pose: currentPose,
+            time: t,
+            state: state,
+            working: working,
+            critical: critical,
+            release: release,
+            reducedMotion: reducedMotion
+        )
+
+        // 9. Physical Sliding Neon Cocktails Along the Polished Bar Counter (`x = 1280 -> 380`) + Tip Popups
+        drawSlidingCocktailsAndPopups(
+            ctx,
+            time: t,
+            release: release,
+            reducedMotion: reducedMotion
+        )
+
+        // 10. Bottom-Center Bar Order / Combo Ticker Plaque + 9-Heroine Roster
         drawBottomBarOrderTickerPlaque(
             ctx,
             agents: agents,
             state: state,
             time: t,
+            pose: currentPose,
             working: working,
             anyWaiting: anyWaiting,
             release: release
         )
 
-        // 6. Live Retro Jukebox 10-Band Equalizer Spectrum & Floating Notes on the Far Right (x: 1675..1900)
+        // 11. Live Retro Jukebox 10-Band Equalizer Spectrum & Floating Notes on the Far Right (x: 1675..1900)
         drawRetroJukeboxSpectrum(
             ctx,
             state: state,
@@ -193,6 +336,614 @@ final class CyberBartenderRenderer {
         }
     }
 
+    // MARK: - Bartender Simulation, Multi-Pose Switching & Sliding Cocktail Physics
+
+    private func updateBartenderSimulation(dt: Double, time: Double, agents: [AgentEntry],
+                                           seatBindings: [SeatBinding], state: AgentStageState,
+                                           working: Bool, critical: Bool, release: Bool,
+                                           demo: Bool, reducedMotion: Bool) {
+        vipDeliciousAge += dt
+        vipPatronSwitchTimer += dt
+
+        // Rotate VIP Patron across all 9 heroines when no drink is actively targeted at her
+        if vipPatronSwitchTimer >= 7.5 && slidingCocktails.isEmpty && vipDeliciousAge > 1.6 {
+            vipPatronSwitchTimer = 0.0
+            vipPatronCardIndex = (vipPatronCardIndex + 1) % CrewPassAsset.cards.count
+        }
+
+        // Detect live AI tool call category
+        if let workingAgent = agents.first(where: { $0.isWorking && $0.toolSignal != nil }),
+           let sig = workingAgent.toolSignal {
+            lastActionCategory = AgentToolCategory(name: sig.name)
+        } else if let anySig = agents.compactMap(\.toolSignal).first {
+            lastActionCategory = AgentToolCategory(name: anySig.name)
+        } else {
+            lastActionCategory = state.lastToolCategory
+        }
+
+        let realToolFired = (state.totalObservedCalls > lastObservedTotalCalls) || (state.energy > lastObservedEnergy)
+        if state.totalObservedCalls != lastObservedTotalCalls {
+            lastObservedTotalCalls = state.totalObservedCalls
+        }
+        if state.energy != lastObservedEnergy {
+            lastObservedEnergy = state.energy
+        }
+
+        let cycleSequence: [AgentToolCategory] = [.read, .edit, .run, .search, .edit, .run]
+        if realToolFired {
+            lastActionTime = time
+            mixStepCounter += 1
+            // When AI is RUN/EXEC or every 2nd beat or Overdrive -> launch a physical sliding cocktail!
+            let shouldSlide = release || lastActionCategory == .run || (mixStepCounter % 2 == 0)
+            if shouldSlide {
+                lastActionCategory = .run
+                spawnSlidingCocktail(time: time, state: state, release: release)
+            } else if lastActionCategory == .edit {
+                spawnShakerBurstSparkles(origin: CGPoint(x: 1455, y: 205), count: 12, isIce: true)
+            } else {
+                spawnShakerBurstSparkles(origin: CGPoint(x: 1365, y: 250), count: 7, isIce: false)
+            }
+            autoMixTimer = 1.05
+        } else if !reducedMotion && (working || demo || critical || release) {
+            autoMixTimer -= dt
+            if autoMixTimer <= 0 {
+                let nextCat = release ? .run : cycleSequence[mixStepCounter % cycleSequence.count]
+                lastActionCategory = nextCat
+                lastActionTime = time
+                mixStepCounter += 1
+
+                if nextCat == .run || release {
+                    spawnSlidingCocktail(time: time, state: state, release: release)
+                    autoMixTimer = release ? 0.62 : 1.35
+                } else if nextCat == .edit {
+                    spawnShakerBurstSparkles(origin: CGPoint(x: 1455, y: 205), count: 14, isIce: true)
+                    autoMixTimer = critical ? 0.78 : 1.05
+                } else {
+                    spawnShakerBurstSparkles(origin: CGPoint(x: 1365, y: 250), count: 8, isIce: false)
+                    autoMixTimer = 0.95
+                }
+            }
+        } else if slidingCocktails.isEmpty && Int(time * 2.0) % 9 == 0 && autoMixTimer <= -2.5 {
+            // Cozy ambient bartender slide-serve every few seconds even in quiet lounge mode
+            autoMixTimer = 3.2
+            lastActionCategory = .run
+            lastActionTime = time
+            spawnSlidingCocktail(time: time, state: state, release: false)
+        } else {
+            autoMixTimer -= dt
+        }
+
+        // Update physical sliding neon cocktails along the brass bar counter (`x = 1280 -> 380`)
+        var remainingDrinks: [SlidingCocktail] = []
+        for var drink in slidingCocktails {
+            drink.age += dt
+            let prevX = drink.x
+            drink.x += drink.vx * CGFloat(dt)
+
+            // Slight friction deceleration as the glass approaches the VIP patron on the left
+            let distRemaining = max(0.0, drink.x - drink.targetX)
+            if distRemaining < 260 {
+                drink.vx = max(-220.0, drink.vx * CGFloat(1.0 - 0.55 * dt))
+            }
+            drink.sloshPhase += dt * 13.5
+            drink.sloshAmp = min(1.0, Double(abs(drink.vx)) / 420.0)
+
+            // Emit trailing ice crystals & neon counter reflections while sliding
+            if !reducedMotion && Int((prevX - drink.x) * 0.5) > 0 {
+                sparkles.append(BartenderSparkle(
+                    x: drink.x + 18,
+                    y: drink.y + CGFloat.random(in: -14...4),
+                    vx: CGFloat.random(in: 28...95),
+                    vy: CGFloat.random(in: -48...(-10)),
+                    size: CGFloat.random(in: 2.5...5.2),
+                    isIceCube: Bool.random(),
+                    colorKind: drink.kind.rawValue,
+                    duration: 0.48
+                ))
+            }
+
+            if drink.x <= drink.targetX {
+                // Delivered to the VIP Heroine Customer at x = 380!
+                vipPatronCardIndex = drink.targetHeroineIdx
+                vipDeliciousAge = 0.0
+                vipPatronSwitchTimer = 0.0
+                let tipAmount = drink.kind == .goldenChalice24K ? 777 : 350
+                totalTipsEarned += tipAmount
+                totalDrinksServed += 1
+
+                let card = CrewPassAsset.card(at: drink.targetHeroineIdx)
+                tipPopups.append(DeliveryTipPopup(
+                    x: drink.targetX + 12,
+                    y: drink.y - 44,
+                    vy: -52.0,
+                    tipText: "+\(tipAmount) TIPS! 🍸",
+                    reactionText: "💖 DELICIOUS! GOOD TASTE! · \(card.name)",
+                    heroineIdx: drink.targetHeroineIdx,
+                    isGoldenOverdrive: drink.kind == .goldenChalice24K
+                ))
+                spawnShakerBurstSparkles(origin: CGPoint(x: drink.targetX, y: drink.y - 18), count: 16, isIce: false)
+            } else {
+                remainingDrinks.append(drink)
+            }
+        }
+        slidingCocktails = remainingDrinks
+
+        // Update sparkles & flying ice cubes
+        var activeSparkles: [BartenderSparkle] = []
+        for var sp in sparkles {
+            sp.age += dt
+            if sp.age < sp.duration {
+                sp.x += sp.vx * CGFloat(dt)
+                sp.y += sp.vy * CGFloat(dt)
+                sp.vy += 110.0 * CGFloat(dt)
+                activeSparkles.append(sp)
+            }
+        }
+        sparkles = activeSparkles
+
+        // Update floating `+350 TIPS! 🍸` & `💖 DELICIOUS!` popups
+        var activePopups: [DeliveryTipPopup] = []
+        for var pop in tipPopups {
+            pop.age += dt
+            if pop.age < pop.duration {
+                pop.y += pop.vy * CGFloat(dt)
+                pop.vy *= CGFloat(max(0.0, 1.0 - 2.2 * dt))
+                activePopups.append(pop)
+            }
+        }
+        tipPopups = activePopups
+    }
+
+    private func resolveBartenderPose(time: Double, state: AgentStageState,
+                                      working: Bool, release: Bool, demo: Bool,
+                                      reducedMotion: Bool) -> BartenderPose {
+        let actionAge = max(0.0, time - lastActionTime)
+        if release {
+            // During 20/20 Overdrive, alternate rapidly between Slide-Serve and Vigorous Shaker!
+            return Int(time * 3.5) % 3 == 0 ? .vigorousShake : .slideServe
+        }
+        if actionAge < 0.72 {
+            switch lastActionCategory {
+            case .run:
+                return .slideServe
+            case .edit:
+                return .vigorousShake
+            case .read, .search, .unknown:
+                return .pourMeasure
+            }
+        }
+        if !slidingCocktails.isEmpty && slidingCocktails.contains(where: { $0.x > 960 }) {
+            return .slideServe
+        }
+        if working || demo {
+            let beat = Int(time * 1.4) % 3
+            if beat == 1 { return .vigorousShake }
+            if beat == 2 { return .slideServe }
+        }
+        return .pourMeasure
+    }
+
+    private func spawnSlidingCocktail(time: Double, state: AgentStageState, release: Bool) {
+        guard slidingCocktails.count < 3 else { return }
+
+        // Advance or pick the VIP heroine customer waiting at the left bar booth (all 9 heroines rotate!)
+        let targetHeroine = (vipPatronCardIndex + slidingCocktails.count) % CrewPassAsset.cards.count
+        let card = CrewPassAsset.card(at: targetHeroine)
+
+        let glassKind: CocktailGlassKind
+        if release || state.energy >= 18 {
+            glassKind = .goldenChalice24K
+        } else {
+            let allKinds: [CocktailGlassKind] = [.martini, .oldFashioned, .layeredRainbowMargarita, .goldenChalice24K]
+            glassKind = allKinds[(mixStepCounter + targetHeroine) % allKinds.count]
+        }
+
+        let drink = SlidingCocktail(
+            x: 1280.0,
+            y: 352.0,
+            vx: release ? -480.0 : -390.0,
+            targetX: 380.0,
+            kind: glassKind,
+            targetHeroineIdx: targetHeroine,
+            primaryColor: card.brandColor,
+            sloshPhase: time * 8.0,
+            sloshAmp: 0.95
+        )
+        slidingCocktails.append(drink)
+        spawnShakerBurstSparkles(origin: CGPoint(x: 1280, y: 340), count: 10, isIce: true)
+    }
+
+    private func spawnShakerBurstSparkles(origin: CGPoint, count: Int, isIce: Bool) {
+        guard sparkles.count < 64 else { return }
+        for i in 0..<count {
+            let angle = Double(i) / Double(max(1, count)) * Double.pi * 2.0 + Double.random(in: -0.3...0.3)
+            let speed = CGFloat.random(in: 55...165)
+            sparkles.append(BartenderSparkle(
+                x: origin.x + CGFloat.random(in: -12...12),
+                y: origin.y + CGFloat.random(in: -12...12),
+                vx: CGFloat(cos(angle)) * speed,
+                vy: CGFloat(sin(angle)) * speed - 35.0,
+                size: isIce ? CGFloat.random(in: 4.0...7.0) : CGFloat.random(in: 2.5...5.0),
+                isIceCube: isIce && (i % 2 == 0),
+                colorKind: i % 4,
+                duration: Double.random(in: 0.42...0.75)
+            ))
+        }
+    }
+
+    // MARK: - 7. 9-Heroine VIP Patron Order Booth at the Left Bar Counter (x ≈ 200..445)
+
+    private func drawVIPPatronOrderBooth(_ ctx: CGContext, time: Double, state: AgentStageState,
+                                         release: Bool, reducedMotion: Bool) {
+        let card = CrewPassAsset.card(at: vipPatronCardIndex)
+        let brandCol = CGColor(red: card.brandColor.r, green: card.brandColor.g, blue: card.brandColor.b, alpha: 1)
+        let quote = Self.signatureQuotes[vipPatronCardIndex % Self.signatureQuotes.count]
+        let isCelebrating = vipDeliciousAge < 1.55 || release
+
+        // VIP Customer Hologram Coaster & Seat Frame at the left end of the brass bar counter (around x = 380, y = 352)
+        let boothRect = CGRect(x: 246, y: 214, width: 118, height: 142)
+        let bobY: CGFloat = reducedMotion ? 0 : CGFloat(sin(time * (isCelebrating ? 12.0 : 3.6)) * (isCelebrating ? 4.5 : 2.0))
+        let cardFrame = boothRect.offsetBy(dx: 0, dy: bobY)
+
+        // Glowing neon VIP booth backplate & portrait
+        fill(ctx, cardFrame.insetBy(dx: -3, dy: -3), radius: 10, color: inkBlack.copy(alpha: 0.88)!)
+        stroke(ctx, cardFrame.insetBy(dx: -2, dy: -2), radius: 10,
+               color: isCelebrating ? popYellow : brandCol, width: isCelebrating ? 2.8 : 2.0)
+
+        ctx.saveGState()
+        ctx.addPath(CGPath(roundedRect: cardFrame, cornerWidth: 8, cornerHeight: 8, transform: nil))
+        ctx.clip()
+        drawCGImage(ctx, card.image, in: cardFrame)
+        ctx.restoreGState()
+
+        // VIP Patron Name & Model Code Badge on the bottom of her portrait frame
+        let nameBadge = CGRect(x: cardFrame.minX - 6, y: cardFrame.maxY - 22, width: cardFrame.width + 12, height: 22)
+        chamferPlaque(
+            ctx,
+            nameBadge,
+            text: "VIP · \(card.name) (\(card.code))",
+            fillCol: inkBlack,
+            borderCol: isCelebrating ? popYellow : brandCol,
+            textCol: isCelebrating ? popYellow : comicWhite,
+            size: 9.5
+        )
+
+        // Glowing Target Coaster Pad on the polished brass counter at x = 380, y = 352 where sliding drinks land!
+        let coasterCenter = CGPoint(x: 380, y: 354)
+        let coasterPulse = 0.55 + 0.35 * sin(time * 6.0)
+        ctx.saveGState()
+        ctx.setFillColor((isCelebrating ? popYellow : popCyan).copy(alpha: CGFloat(0.24 * coasterPulse))!)
+        ctx.fillEllipse(in: CGRect(x: coasterCenter.x - 32, y: coasterCenter.y - 8, width: 64, height: 16))
+        ctx.setStrokeColor((isCelebrating ? popYellow : brandCol).copy(alpha: 0.92)!)
+        ctx.setLineWidth(2.0)
+        ctx.strokeEllipse(in: CGRect(x: coasterCenter.x - 28, y: coasterCenter.y - 6, width: 56, height: 12))
+        ctx.restoreGState()
+
+        // VIP Order / Reaction Speech Bubble above the VIP Booth
+        let orderBubble = CGRect(x: 192, y: 164 + bobY * 0.5, width: 210, height: 44)
+        fill(ctx, orderBubble.offsetBy(dx: 2, dy: 3), radius: 9, color: inkBlack.copy(alpha: 0.85)!)
+        fill(ctx, orderBubble, radius: 9, color: isCelebrating ? CGColor(red: 1.0, green: 0.95, blue: 0.82, alpha: 0.98) : comicWhite)
+        stroke(ctx, orderBubble, radius: 9, color: isCelebrating ? popPink : brandCol, width: 2.4)
+
+        let topLine: String
+        let botLine: String
+        let topCol: CGColor
+        if isCelebrating {
+            topLine = "💖 DELICIOUS! GOOD TASTE!"
+            botLine = "“\(quote.line2)”"
+            topCol = popPink
+        } else {
+            let incomingDrink = slidingCocktails.first
+            let orderLine = (Int(time / 4.0) % 2 == 0) ? quote.orderPrompt : "再来一杯 满能量特调!"
+            topLine = "🍸 点单: \(orderLine)"
+            botLine = incomingDrink != nil ? "✨ 特调正沿吧台滑来..." : "VIP 席轮换 · 9娘全员待命"
+            topCol = CGColor(red: 0.68, green: 0.10, blue: 0.42, alpha: 1)
+        }
+
+        Draw.centeredText(
+            ctx,
+            truncateText(topLine, maxChars: 20),
+            cx: Int(orderBubble.midX),
+            y: Int(orderBubble.minY + 6),
+            font: .systemFont(ofSize: 10.5, weight: .bold),
+            color: topCol
+        )
+        Draw.centeredText(
+            ctx,
+            truncateText(botLine, maxChars: 20),
+            cx: Int(orderBubble.midX),
+            y: Int(orderBubble.minY + 23),
+            font: .systemFont(ofSize: 9.5, weight: .bold),
+            color: bubbleInk
+        )
+
+        // Floating pink/gold hearts (`💖`, `✨`) when a drink lands at the VIP customer!
+        if isCelebrating && !reducedMotion {
+            let symbols = ["💖", "✨", "🍸", "💖"]
+            for h in 0..<4 {
+                let u = min(1.0, vipDeliciousAge / 1.45)
+                let hx = Double(cardFrame.midX - 38) + Double(h * 26) + sin(time * 7.0 + Double(h)) * 8.0
+                let hy = Double(cardFrame.minY - 8) - u * 34.0 - Double(h % 2) * 10.0
+                let alpha = CGFloat(max(0.0, 1.0 - u * 0.85))
+                Draw.text(
+                    ctx,
+                    symbols[h % symbols.count],
+                    x: Int(hx),
+                    y: Int(hy),
+                    font: .systemFont(ofSize: 14, weight: .bold),
+                    color: popPink.copy(alpha: alpha)!
+                )
+            }
+        }
+    }
+
+    // MARK: - 8. Multi-Pose Cyber-Neko Bartender Station (Pour / Vigorous Shake / Slide-Serve)
+
+    private func drawMultiPoseCyberBartender(_ ctx: CGContext, pose: BartenderPose, time: Double,
+                                             state: AgentStageState, working: Bool,
+                                             critical: Bool, release: Bool, reducedMotion: Bool) {
+        // Bartender station sits on the right side of the brass bar counter (x ≈ 1235..1605, y ≈ 125..395)
+        let baseRect = CGRect(x: 1245, y: 122, width: 356, height: 262)
+
+        // Dynamic pose-dependent motion offset (not a static sprite bobbing in place!)
+        var dx: CGFloat = 0
+        var dy: CGFloat = 0
+        let sprite: CGImage
+        let poseBadgeText: String
+        let poseAccent: CGColor
+
+        switch pose {
+        case .pourMeasure:
+            sprite = CyberBartenderAsset.bartenderSprite
+            poseBadgeText = "🍶 POUR & MEASURE · 精准量酒"
+            poseAccent = popCyan
+            if !reducedMotion {
+                dy = CGFloat(sin(time * 3.8) * 2.5)
+            }
+
+        case .vigorousShake:
+            sprite = CyberBartenderAsset.bartenderShakeSprite
+            poseBadgeText = "🧊 VIGOROUS SHAKER · 极速摇壶!"
+            poseAccent = popPink
+            if !reducedMotion {
+                // High-speed rhythmic diagonal cocktail shaker oscillation!
+                dx = CGFloat(sin(time * 34.0) * 5.5)
+                dy = CGFloat(cos(time * 34.0) * 4.5)
+            }
+
+        case .slideServe:
+            sprite = CyberBartenderAsset.bartenderSlideServeSprite
+            poseBadgeText = "🍸 SLIDE SERVE · 眨眼滑杯出酒!"
+            poseAccent = popYellow
+            if !reducedMotion {
+                let slideAge = max(0.0, min(1.0, (time - lastActionTime) / 0.55))
+                dx = -CGFloat((1.0 - slideAge) * 14.0)
+                dy = CGFloat(sin(time * 6.0) * 2.0)
+            }
+        }
+
+        let spriteRect = baseRect.offsetBy(dx: dx, dy: dy)
+
+        // Glowing neon aura ring & motion afterimage behind the bartender during vigorous shaking or overdrive
+        if !reducedMotion && (pose == .vigorousShake || release) {
+            let ghostRect = baseRect.offsetBy(dx: -dx * 1.15, dy: -dy * 1.15)
+            ctx.saveGState()
+            ctx.setAlpha(0.32)
+            drawCGImage(ctx, sprite, in: ghostRect)
+            ctx.restoreGState()
+
+            // Neon shaker motion-blur arcs & ice crystal rings around the shaker
+            let arcCenter = CGPoint(x: spriteRect.midX + 68, y: spriteRect.minY + 95)
+            ring(ctx, arcCenter, 54, popCyan.copy(alpha: 0.45)!, 3.0)
+            ring(ctx, arcCenter, 66, popPink.copy(alpha: 0.32)!, 2.0)
+        } else if !reducedMotion && pose == .pourMeasure {
+            // Shimmering neon droplets along the pouring stream
+            let streamX = spriteRect.minX + 135
+            let streamTopY = spriteRect.minY + 118
+            for d in 0..<4 {
+                let u = (time * 3.2 + Double(d) * 0.25).truncatingRemainder(dividingBy: 1.0)
+                let py = streamTopY + CGFloat(u * 48.0)
+                circle(ctx, CGPoint(x: streamX, y: py), 2.6, popCyan.copy(alpha: CGFloat(1.0 - u * 0.6))!)
+            }
+        }
+
+        // Draw active Cyber-Neko Bartender Pose Sprite
+        drawCGImage(ctx, sprite, in: spriteRect)
+
+        // Bartender Pose & Action Callout Plaque on the bar counter in front of her
+        let plaqueRect = CGRect(x: 1295, y: 376, width: 266, height: 24)
+        chamferPlaque(
+            ctx,
+            plaqueRect,
+            text: poseBadgeText,
+            fillCol: inkBlack,
+            borderCol: poseAccent,
+            textCol: poseAccent,
+            size: 10.5
+        )
+    }
+
+    // MARK: - 9. Physical Sliding Neon Cocktails Along the Bar Counter (`x = 1280 -> 380`)
+
+    private func drawSlidingCocktailsAndPopups(_ ctx: CGContext, time: Double,
+                                               release: Bool, reducedMotion: Bool) {
+        // Draw flying ice crystals & neon sparkles first
+        for sp in sparkles {
+            let progress = sp.age / sp.duration
+            let alpha = CGFloat(max(0.0, 1.0 - progress))
+            let col: CGColor = switch sp.colorKind % 4 {
+            case 0: popCyan
+            case 1: popPink
+            case 2: popYellow
+            default: popPurple
+            }
+            if sp.isIceCube {
+                let iceRect = CGRect(x: sp.x - sp.size * 0.5, y: sp.y - sp.size * 0.5, width: sp.size, height: sp.size)
+                fill(ctx, iceRect, radius: 1.5, color: popCyan.copy(alpha: alpha * 0.88)!)
+                stroke(ctx, iceRect, radius: 1.5, color: comicWhite.copy(alpha: alpha)!, width: 1.0)
+            } else {
+                circle(ctx, CGPoint(x: sp.x, y: sp.y), sp.size * 0.55, col.copy(alpha: alpha)!)
+            }
+        }
+
+        // Draw each physical Sliding Cocktail Glass on the polished brass counter (`y ≈ 352`)
+        for drink in slidingCocktails {
+            drawSingleSlidingCocktail(ctx, drink: drink, time: time, reducedMotion: reducedMotion)
+        }
+
+        // Draw floating `+350 TIPS! 🍸` and `💖 DELICIOUS! GOOD TASTE!` popups
+        for pop in tipPopups {
+            let progress = pop.age / pop.duration
+            let alpha = CGFloat(max(0.0, min(1.0, (1.0 - progress) * 1.35)))
+            let badgeRect = CGRect(x: pop.x - 74, y: pop.y - 16, width: 228, height: 36)
+
+            ctx.saveGState()
+            ctx.setAlpha(alpha)
+            fill(ctx, badgeRect.offsetBy(dx: 2, dy: 2), radius: 7, color: inkBlack)
+            fill(ctx, badgeRect, radius: 7, color: inkBlack.copy(alpha: 0.94)!)
+            stroke(ctx, badgeRect, radius: 7, color: pop.isGoldenOverdrive ? popYellow : popGreen, width: 2.2)
+
+            Draw.centeredText(
+                ctx,
+                pop.tipText,
+                cx: Int(badgeRect.midX),
+                y: Int(badgeRect.minY + 3),
+                font: .monospacedSystemFont(ofSize: 11.5, weight: .bold),
+                color: popYellow
+            )
+            Draw.centeredText(
+                ctx,
+                truncateText(pop.reactionText, maxChars: 24),
+                cx: Int(badgeRect.midX),
+                y: Int(badgeRect.minY + 19),
+                font: .systemFont(ofSize: 9.5, weight: .bold),
+                color: popPink
+            )
+            ctx.restoreGState()
+        }
+    }
+
+    private func drawSingleSlidingCocktail(_ ctx: CGContext, drink: SlidingCocktail,
+                                           time: Double, reducedMotion: Bool) {
+        let cx = drink.x
+        let cy = drink.y
+        let brandCol = CGColor(red: drink.primaryColor.r, green: drink.primaryColor.g, blue: drink.primaryColor.b, alpha: 1)
+        let sloshTilt = reducedMotion ? 0.0 : sin(drink.sloshPhase) * 4.2 * drink.sloshAmp
+
+        // 1. Polished Bar Counter Neon Speed Trail to the right of the sliding glass
+        let trailLen: CGFloat = min(135.0, max(45.0, CGFloat(abs(drink.vx)) * 0.28))
+        line(ctx, cx + 8, cy + 2, cx + trailLen, cy + 2, popCyan.copy(alpha: 0.78)!, 3.2)
+        line(ctx, cx + 14, cy - 3, cx + trailLen * 0.75, cy - 3, popPink.copy(alpha: 0.65)!, 2.0)
+        line(ctx, cx + 4, cy + 5, cx + trailLen * 0.55, cy + 5, popYellow.copy(alpha: 0.60)!, 1.5)
+
+        // Glowing reflection ellipse on the brass counter surface
+        ctx.saveGState()
+        ctx.setFillColor(brandCol.copy(alpha: 0.35)!)
+        ctx.fillEllipse(in: CGRect(x: cx - 22, y: cy - 3, width: 44, height: 9))
+        ctx.restoreGState()
+
+        // 2. Draw the specific Cocktail Glass silhouette & sloshing neon liquid
+        switch drink.kind {
+        case .martini:
+            // Classic V-shaped Cyber Martini Glass with glowing olive/cherry pick
+            let rimLeft = CGPoint(x: cx - 20, y: cy - 42)
+            let rimRight = CGPoint(x: cx + 20, y: cy - 42)
+            let bowlTip = CGPoint(x: cx, y: cy - 17)
+            let baseCenter = CGPoint(x: cx, y: cy)
+
+            // Sloshing neon liquid triangle inside the martini cone
+            let liqLeft = CGPoint(x: cx - 15, y: cy - 35 + CGFloat(sloshTilt))
+            let liqRight = CGPoint(x: cx + 15, y: cy - 35 - CGFloat(sloshTilt))
+            let liqPath = CGMutablePath()
+            liqPath.move(to: liqLeft)
+            liqPath.addLine(to: liqRight)
+            liqPath.addLine(to: bowlTip)
+            liqPath.closeSubpath()
+            ctx.setFillColor(popPurple.copy(alpha: 0.88)!)
+            ctx.addPath(liqPath)
+            ctx.fillPath()
+            line(ctx, liqLeft.x, liqLeft.y, liqRight.x, liqRight.y, popCyan, 2.0)
+
+            // Stem, base & crystal cone outline
+            line(ctx, bowlTip.x, bowlTip.y, baseCenter.x, baseCenter.y, comicWhite, 2.4)
+            line(ctx, cx - 13, cy, cx + 13, cy, comicWhite, 2.6)
+            line(ctx, rimLeft.x, rimLeft.y, bowlTip.x, bowlTip.y, comicWhite, 2.2)
+            line(ctx, rimRight.x, rimRight.y, bowlTip.x, bowlTip.y, comicWhite, 2.2)
+            line(ctx, rimLeft.x, rimLeft.y, rimRight.x, rimRight.y, popCyan.copy(alpha: 0.85)!, 1.6)
+
+            // Cocktail pick + glowing neon cherry
+            line(ctx, cx - 4, cy - 28, cx + 14, cy - 49, brassRim, 1.5)
+            circle(ctx, CGPoint(x: cx + 9, y: cy - 42), 3.6, popPink)
+
+        case .oldFashioned:
+            // Heavy Lowball Rocks Glass with glowing amber liquid & large crystal ice cube
+            let glassBox = CGRect(x: cx - 16, y: cy - 34, width: 32, height: 34)
+            fill(ctx, glassBox, radius: 3, color: inkBlack.copy(alpha: 0.55)!)
+
+            // Sloshing amber-orange liquid
+            let liqPath = CGMutablePath()
+            liqPath.move(to: CGPoint(x: glassBox.minX + 3, y: cy - 23 + CGFloat(sloshTilt)))
+            liqPath.addLine(to: CGPoint(x: glassBox.maxX - 3, y: cy - 23 - CGFloat(sloshTilt)))
+            liqPath.addLine(to: CGPoint(x: glassBox.maxX - 3, y: glassBox.maxY - 3))
+            liqPath.addLine(to: CGPoint(x: glassBox.minX + 3, y: glassBox.maxY - 3))
+            liqPath.closeSubpath()
+            ctx.setFillColor(popOrange.copy(alpha: 0.88)!)
+            ctx.addPath(liqPath)
+            ctx.fillPath()
+
+            // Floating cyan ice cube inside the rocks glass
+            let iceBox = CGRect(x: cx - 7, y: cy - 24 + CGFloat(sloshTilt * 0.4), width: 14, height: 12)
+            fill(ctx, iceBox, radius: 2, color: popCyan.copy(alpha: 0.78)!)
+            stroke(ctx, iceBox, radius: 2, color: comicWhite, width: 1.2)
+            stroke(ctx, glassBox, radius: 3, color: comicWhite, width: 2.2)
+            line(ctx, glassBox.minX + 3, cy - 23 + CGFloat(sloshTilt),
+                 glassBox.maxX - 3, cy - 23 - CGFloat(sloshTilt), popYellow, 2.0)
+
+        case .layeredRainbowMargarita:
+            // Tall Layered Rainbow Margarita Coupé with citrus wheel garnish
+            let bowlTopY = cy - 44
+            let bowlMidY = cy - 18
+            let layerColors = [popCyan, popYellow, popPink]
+            for (idx, col) in layerColors.enumerated() {
+                let y0 = bowlMidY - CGFloat(idx + 1) * 7.5 + CGFloat(sloshTilt * Double(idx) * 0.25)
+                let halfW = 7.0 + CGFloat(idx + 1) * 4.5
+                let layerRect = CGRect(x: cx - halfW, y: y0, width: halfW * 2, height: 7.2)
+                fill(ctx, layerRect, radius: 2, color: col.copy(alpha: 0.90)!)
+            }
+            line(ctx, cx, bowlMidY, cx, cy, comicWhite, 2.4)
+            line(ctx, cx - 13, cy, cx + 13, cy, comicWhite, 2.6)
+            line(ctx, cx - 21, bowlTopY, cx, bowlMidY, comicWhite, 2.2)
+            line(ctx, cx + 21, bowlTopY, cx, bowlMidY, comicWhite, 2.2)
+            // Citrus slice on the left rim
+            circle(ctx, CGPoint(x: cx - 20, y: bowlTopY - 2), 6.5, popOrange)
+            ring(ctx, CGPoint(x: cx - 20, y: bowlTopY - 2), 6.5, popYellow, 1.5)
+
+        case .goldenChalice24K:
+            // Luxury 24K Golden Chalice with overflowing golden-cyan overdrive foam & star sparkles
+            let cupRect = CGRect(x: cx - 18, y: cy - 46, width: 36, height: 26)
+            fill(ctx, cupRect, radius: 7, color: brassGold)
+            stroke(ctx, cupRect, radius: 7, color: popYellow, width: 2.4)
+            // Stem & jeweled base
+            line(ctx, cx, cy - 20, cx, cy, popYellow, 4.0)
+            line(ctx, cx - 15, cy, cx + 15, cy, popYellow, 3.2)
+            circle(ctx, CGPoint(x: cx, y: cy - 33), 5.0, popCyan)
+            // Glowing liquid crest
+            line(ctx, cx - 15, cy - 45 + CGFloat(sloshTilt),
+                 cx + 15, cy - 45 - CGFloat(sloshTilt), popCyan, 3.0)
+        }
+
+        // Mini floating label above the sliding cocktail showing which VIP heroine ordered it
+        let card = CrewPassAsset.card(at: drink.targetHeroineIdx)
+        Draw.centeredText(
+            ctx,
+            "→ \(card.code)",
+            cx: Int(cx),
+            y: Int(cy - 60),
+            font: .monospacedSystemFont(ofSize: 9.5, weight: .bold),
+            color: popYellow
+        )
+    }
+
     // MARK: - Seat Binding & 9-Heroine Rotation
 
     private struct SeatBinding {
@@ -207,16 +958,14 @@ final class CyberBartenderRenderer {
     }
 
     private func buildSeatBindings(agents: [AgentEntry], state: AgentStageState, time: TimeInterval) -> [SeatBinding] {
-        // Prioritize active/working/waiting sessions first
         let sorted = agents.sorted { a, b in
             if a.isWorking != b.isWorking { return a.isWorking }
             if a.waiting != b.waiting { return a.waiting }
             return a.secondsSinceActive < b.secondsSinceActive
         }
 
-        // Rotate through the remaining heroines every 6 seconds so all 9 heroines (0..<9) appear across the 5 seats
         let rotStep = Int(max(0, time) / 6.0)
-        let extraHeroines = [4, 5, 6, 8, 0, 1, 2, 3, 7] // QW, KM, GLM, DB + main 5
+        let extraHeroines = [4, 5, 6, 8, 0, 1, 2, 3, 7]
 
         var bindings: [SeatBinding] = []
         var usedCardIndices = Set<Int>()
@@ -224,10 +973,8 @@ final class CyberBartenderRenderer {
         for seat in Self.seats {
             let entry: AgentEntry? = seat.index < sorted.count ? sorted[seat.index] : nil
 
-            // Pick which of the 9 CrewPassAsset heroines badges this seat
             let cardIdx: Int
             if let entry {
-                // Map agent kind + seat to heroine card, rotating secondary heroines when multiple sessions share a kind
                 let baseIdx: Int = switch entry.kind {
                 case .gemini: 0
                 case .claude: 1
@@ -240,8 +987,6 @@ final class CyberBartenderRenderer {
                     cardIdx = usedCardIndices.contains(alt) ? seat.defaultCardIndex : alt
                 }
             } else {
-                // When fewer than 5 live sessions exist, cycle the remaining seats through the other AI Crew Pass heroines
-                // (千问娘 QW, 月白娘 KM, 阔耳狐娘 GLM, 豆包 DB, plus the seat's default heroine)
                 let cyclePool = [seat.defaultCardIndex, 4, 5, 6, 8]
                 let candidate = cyclePool[(seat.index + rotStep) % cyclePool.count]
                 cardIdx = usedCardIndices.contains(candidate) ? seat.defaultCardIndex : candidate
@@ -299,7 +1044,6 @@ final class CyberBartenderRenderer {
         ctx.saveGState()
         ctx.clip(to: winRect)
 
-        // Diagonal falling neon rain streaks outside the window
         let streakCount = 26
         for i in 0..<streakCount {
             let speed = reducedMotion ? 0.0 : (1.35 + Double(i % 5) * 0.32)
@@ -313,22 +1057,20 @@ final class CyberBartenderRenderer {
             line(ctx, CGFloat(xBase), CGFloat(yTop), CGFloat(xBase + dx), CGFloat(yTop + len), col, 1.3)
         }
 
-        // Subtle flickering neon sign glow on the window glass ("KIRIRIN Light")
         let flicker = 0.12 + 0.08 * sin(time * (working ? 11.0 : 4.5))
         circle(ctx, CGPoint(x: 68, y: 56), 44, popCyan.copy(alpha: CGFloat(flicker))!)
         circle(ctx, CGPoint(x: 162, y: 92), 36, popPink.copy(alpha: CGFloat(flicker * 0.9))!)
 
         ctx.restoreGState()
 
-        // Top-left Cyberpunk Bar Neon Header Badge
         chamferPlaque(
             ctx,
-            CGRect(x: 16, y: 12, width: 212, height: 26),
-            text: release ? "🍸 VA-11 HALL-A · 满能干杯!" : "🍸 VA-11 HALL-A · 赛博调酒馆",
+            CGRect(x: 16, y: 12, width: 236, height: 26),
+            text: release ? "🍸 VA-11 HALL-A · 满能出酒!" : "🍸 VA-11 HALL-A · 小费 +\(totalTipsEarned)",
             fillCol: inkBlack.copy(alpha: 0.90)!,
             borderCol: release ? popYellow : popPink,
             textCol: release ? popYellow : popCyan,
-            size: 11.5
+            size: 11.0
         )
     }
 
@@ -342,7 +1084,6 @@ final class CyberBartenderRenderer {
         let card = binding.card
         let brandCol = CGColor(red: card.brandColor.r, green: card.brandColor.g, blue: card.brandColor.b, alpha: 1)
 
-        // Pulse border glow when this seat is actively working or waiting for confirmation
         if binding.isWaiting {
             let pulse = 0.55 + 0.40 * sin(time * 9.0)
             stroke(ctx, r.insetBy(dx: -1.5, dy: -1.5), radius: 6, color: popYellow.copy(alpha: CGFloat(pulse))!, width: 2.6)
@@ -351,7 +1092,6 @@ final class CyberBartenderRenderer {
             stroke(ctx, r.insetBy(dx: -1.0, dy: -1.0), radius: 6, color: neon.copy(alpha: CGFloat(pulse))!, width: 2.0)
         }
 
-        // Circular Heroine Portrait Avatar Badge on the top-left of the holographic screen
         let avatarRect = CGRect(x: r.minX + 6, y: r.minY + 5, width: 24, height: 24)
         ctx.saveGState()
         ctx.addPath(CGPath(ellipseIn: avatarRect, transform: nil))
@@ -361,7 +1101,6 @@ final class CyberBartenderRenderer {
         ring(ctx, CGPoint(x: avatarRect.midX, y: avatarRect.midY), 12,
              binding.isWaiting ? popYellow : (binding.isWorking ? popCyan : brandCol), 1.8)
 
-        // Row 1: Heroine Tag (`1·GM 双子猫娘`) + Live Project Name (`PROJECT: FunTR`)
         let tagBox = CGRect(x: r.minX + 33, y: r.minY + 5, width: 42, height: 14)
         fill(ctx, tagBox, radius: 3, color: (binding.isWaiting ? popYellow : neon).copy(alpha: 0.90)!)
         Draw.centeredText(
@@ -383,7 +1122,6 @@ final class CyberBartenderRenderer {
             color: comicWhite
         )
 
-        // Subtle heroine name + drink subtitle right under project name
         Draw.text(
             ctx,
             "\(card.name) · \(seat.drinkName)",
@@ -393,7 +1131,6 @@ final class CyberBartenderRenderer {
             color: neon.copy(alpha: 0.92)!
         )
 
-        // Row 2: Live Status Line (left of the hologram mascot icon)
         let statusText: String
         let statusCol: CGColor
         if release {
@@ -426,7 +1163,6 @@ final class CyberBartenderRenderer {
             color: statusCol
         )
 
-        // Row 3: Progress label + Percentage readout
         let pctInt = Int(binding.progressPct.rounded())
         Draw.text(
             ctx,
@@ -445,7 +1181,6 @@ final class CyberBartenderRenderer {
             color: binding.isWaiting || release ? popYellow : neon
         )
 
-        // Row 4: Segmented Neon Progress Bar inside the bottom of the Holographic Screen
         let barRect = CGRect(x: r.minX + 8, y: r.minY + 65, width: r.width - 16, height: 11)
         fill(ctx, barRect, radius: 3, color: inkBlack.copy(alpha: 0.85)!)
         stroke(ctx, barRect, radius: 3, color: neon.copy(alpha: 0.65)!, width: 1.2)
@@ -466,7 +1201,7 @@ final class CyberBartenderRenderer {
         }
     }
 
-    // MARK: - 3. Middle 5 Comic Speech Bubbles (Witty Live Chinese Lines)
+    // MARK: - 3. Middle 5 Comic Speech Bubbles (Witty Live Chinese Lines & Drink Orders)
 
     private func drawComicSpeechBubble(_ ctx: CGContext, seat: SeatLayout, binding: SeatBinding,
                                        state: AgentStageState, time: Double, release: Bool) {
@@ -495,13 +1230,16 @@ final class CyberBartenderRenderer {
                 line2 = truncateText(clean, maxChars: maxLineChars)
             } else {
                 line1 = "正在猛改 \(proj)"
-                line2 = "已连击 \(state.energy)/20 步!"
+                line2 = truncateText(quote.orderPrompt, maxChars: maxLineChars)
             }
             highlightColor = CGColor(red: 0.10, green: 0.34, blue: 0.62, alpha: 1)
         } else {
-            // Rotate between character signature lines and cozy bartender lines
-            let showAlt = Int(time / 5.0 + Double(seat.index)) % 2 == 1
-            if showAlt {
+            let mode = Int(time / 4.5 + Double(seat.index)) % 3
+            if mode == 0 {
+                line1 = truncateText("\(card.name)点单:", maxChars: maxLineChars)
+                line2 = truncateText(quote.orderPrompt, maxChars: maxLineChars)
+                highlightColor = CGColor(red: 0.65, green: 0.12, blue: 0.44, alpha: 1)
+            } else if mode == 1 {
                 line1 = truncateText("\(card.name)·\(proj)", maxChars: maxLineChars)
                 line2 = truncateText(quote.line2, maxChars: maxLineChars)
             } else {
@@ -539,12 +1277,10 @@ final class CyberBartenderRenderer {
             let g = seat.glassRect
             let neon = CGColor(red: seat.neonColor.r, green: seat.neonColor.g, blue: seat.neonColor.b, alpha: 1)
 
-            // Shimmering liquid surface wave inside the glass
             let fillRatio = CGFloat(0.45 + 0.45 * (binding.progressPct / 100.0))
             let waveOffset = reducedMotion ? 0.0 : CGFloat(sin(time * 5.5 + Double(seat.index) * 1.4) * 1.8)
             let surfaceY = g.maxY - g.height * fillRatio + waveOffset
 
-            // Glowing liquid meniscus line
             line(
                 ctx,
                 g.minX + 5,
@@ -564,7 +1300,6 @@ final class CyberBartenderRenderer {
                 1.0
             )
 
-            // Rising fizzy neon bubbles inside and slightly above each cocktail glass
             if !reducedMotion {
                 let bubbleCount = binding.isWorking || release ? 7 : 4
                 for b in 0..<bubbleCount {
@@ -586,11 +1321,11 @@ final class CyberBartenderRenderer {
 
     private func drawBottomBarOrderTickerPlaque(_ ctx: CGContext, agents: [AgentEntry],
                                                 state: AgentStageState, time: Double,
-                                                working: Bool, anyWaiting: Bool, release: Bool) {
+                                                pose: BartenderPose, working: Bool,
+                                                anyWaiting: Bool, release: Bool) {
         let energyVal = (release || state.phase == .cooling) ? 20 : state.energy
         let combo = state.activeCombo
 
-        // Main Bar Order & Combo Ticker Plaque on the front brass bar apron (y: 432..470)
         let plaqueRect = CGRect(x: 370, y: 432, width: 1180, height: 38)
         chamferPlaque(
             ctx,
@@ -602,24 +1337,26 @@ final class CyberBartenderRenderer {
             size: 13
         )
 
-        // Draw the high-detail gpt-image-2 Cocktail Shaker & Mixing Console Emblem on the left of the plaque!
         let shakerRect = CGRect(x: plaqueRect.minX - 18, y: plaqueRect.minY - 14, width: 56, height: 56)
         drawCGImage(ctx, CyberBartenderAsset.shakerEmblem, in: shakerRect)
 
-        // Left section: Bar Special Energy & Active Recipe Combo
+        let actionTag: String = switch pose {
+        case .pourMeasure:   "量酒调配"
+        case .vigorousShake: "极速摇壶"
+        case .slideServe:    "滑杯送达"
+        }
         let tickerText = release
-            ? "🍹 吧台满能爆发: 20/20 · 特调出杯: \(combo.badge) (\(combo.multiplier)) ★"
-            : "🍹 吧台特调蓄能: \(String(format: "%02d", energyVal))/20 · 当前配方: \(combo.badge) (\(combo.multiplier))"
+            ? "🍹 满能出酒: 20/20 · \(combo.badge) · 已送达 \(totalDrinksServed) 杯"
+            : "🍹 调酒蓄能: \(String(format: "%02d", energyVal))/20 · 动作:[\(actionTag)] · 小费:+\(totalTipsEarned)"
         Draw.text(
             ctx,
             tickerText,
             x: Int(plaqueRect.minX + 44),
             y: Int(plaqueRect.minY + 6),
-            font: .monospacedSystemFont(ofSize: 12.5, weight: .bold),
+            font: .monospacedSystemFont(ofSize: 12.0, weight: .bold),
             color: release ? popYellow : comicWhite
         )
 
-        // 20-step Neon Cocktail Shaker Energy Bar along the bottom of the plaque
         let segStartX = plaqueRect.minX + 44
         for k in 0..<20 {
             let lit = k < energyVal
@@ -634,22 +1371,20 @@ final class CyberBartenderRenderer {
         }
 
         // Right section of the plaque: All 9 AI Crew Pass Heroines Mini Portrait Roster Strip
-        // so all 9 heroines (双子猫娘, 暖橘娘, 白龙娘, 鲸鱼娘, 千问娘, 月白娘, 阔耳狐娘, 金发娘, 豆包) are always visible!
         let rosterStartX = plaqueRect.minX + 538
         let slotW: CGFloat = 68.0
         for idx in 0..<CrewPassAsset.cards.count {
             let card = CrewPassAsset.card(at: idx)
             let bx = rosterStartX + CGFloat(idx) * slotW
             let pillRect = CGRect(x: bx, y: plaqueRect.minY + 5, width: slotW - 4, height: 28)
-            let isStopTarget = state.stopCardIndices.contains(idx)
+            let isVIPTarget = (idx == vipPatronCardIndex) || state.stopCardIndices.contains(idx)
             let brandCol = CGColor(red: card.brandColor.r, green: card.brandColor.g, blue: card.brandColor.b, alpha: 1)
 
-            fill(ctx, pillRect, radius: 5, color: (isStopTarget && release ? popYellow : brandCol).copy(alpha: 0.24)!)
+            fill(ctx, pillRect, radius: 5, color: (isVIPTarget && release ? popYellow : brandCol).copy(alpha: 0.24)!)
             stroke(ctx, pillRect, radius: 5,
-                   color: isStopTarget ? (release ? popYellow : popCyan) : brandCol.copy(alpha: 0.75)!,
-                   width: isStopTarget ? 1.8 : 1.1)
+                   color: isVIPTarget ? (release ? popYellow : popCyan) : brandCol.copy(alpha: 0.75)!,
+                   width: isVIPTarget ? 1.8 : 1.1)
 
-            // Mini circular portrait
             let pRect = CGRect(x: pillRect.minX + 3, y: pillRect.minY + 3, width: 22, height: 22)
             ctx.saveGState()
             ctx.addPath(CGPath(ellipseIn: pRect, transform: nil))
@@ -663,7 +1398,7 @@ final class CyberBartenderRenderer {
                 x: Int(pRect.maxX + 3),
                 y: Int(pillRect.minY + 2),
                 font: .monospacedSystemFont(ofSize: 9.0, weight: .bold),
-                color: isStopTarget ? popYellow : comicWhite
+                color: isVIPTarget ? popYellow : comicWhite
             )
             let shortName = String(card.name.prefix(2))
             Draw.text(
@@ -682,11 +1417,9 @@ final class CyberBartenderRenderer {
     private func drawRetroJukeboxSpectrum(_ ctx: CGContext, state: AgentStageState, time: Double,
                                           audioPlaying: Bool, working: Bool, release: Bool,
                                           reducedMotion: Bool) {
-        // The Jukebox spectrum window in `loungeBackdrop` sits at x: 1714..1852, y: 270..346
         let specRect = CGRect(x: 1714, y: 270, width: 138, height: 76)
         let activeAudio = audioPlaying || working || release
 
-        // Top Jukebox Header Badge
         chamferPlaque(
             ctx,
             CGRect(x: 1682, y: 118, width: 210, height: 24),
@@ -697,7 +1430,6 @@ final class CyberBartenderRenderer {
             size: 10.5
         )
 
-        // 10-Band Neon Equalizer Bars inside `specRect`
         let bands = 10
         let gap: CGFloat = 3.0
         let barW = (specRect.width - 10.0 - CGFloat(bands - 1) * gap) / CGFloat(bands)
@@ -734,7 +1466,6 @@ final class CyberBartenderRenderer {
             }
         }
 
-        // Floating Musical Notes (`♪`, `♫`) rising from the Jukebox when active
         if !reducedMotion && (activeAudio || state.energy > 0) {
             let notes = ["♪", "♫", "♩", "♬"]
             for n in 0..<4 {
