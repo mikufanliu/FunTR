@@ -21,6 +21,9 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     private let cyberBartender = CyberBartenderRenderer()
     private let coinPusher = CoinPusherRenderer()
     private let oceanFishing = OceanFishingRenderer()
+    private let clawCrane = ClawCraneRenderer()
+    private let rhythmTaiko = RhythmTaikoRenderer()
+    private let gachaCapsule = GachaCapsuleRenderer()
     private var stageScene = AgentStageScene()
     private let stageBegan = Date.timeIntervalSinceReferenceDate
     var stageDemoTime: TimeInterval?
@@ -492,6 +495,12 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
             coinPusher.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else if set == .oceanFishing {
             oceanFishing.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
+        } else if set == .clawCrane {
+            clawCrane.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
+        } else if set == .rhythmTaiko {
+            rhythmTaiko.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
+        } else if set == .gachaCapsule {
+            gachaCapsule.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else if set.isAgent {
             agentStage.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else {
