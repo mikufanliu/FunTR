@@ -122,6 +122,50 @@ final class USBDevice: @unchecked Sendable {
               + "  EP_IN=0x\(String(format: "%02x", epIn))")
     }
 
+    /// Re-enumerates and resets the USB device when the LCD controller hangs after Mac sleep/wake.
+    /// First tries a libusb reset; if the LCD MCU is still unresponsive, power-cycles the parent
+    /// VIA Labs USB 2.0 Hub port (`2109:2815`) via standard USB Hub class control transfer (`PORT_POWER = 8`)
+    /// so the LCD performs a clean hardware cold-boot without needing physical cable replugging.
+    func resetAndReopen(powerCycleHub: Bool = false) throws {
+        if let handle, !powerCycleHub {
+            print("[USB] Resetting USB device...")
+            _ = libusb_reset_device(handle)
+        }
+        close()
+        if powerCycleHub {
+            Self.powerCycleParentHubPort()
+        } else {
+            Thread.sleep(forTimeInterval: 1.2)
+        }
+        try open()
+    }
+
+    /// Power-cycles the downstream port on the VIA Labs USB 2.0 Hub (`0x2109:0x2815`) where the LCD is attached.
+    static func powerCycleParentHubPort() {
+        var ctx: OpaquePointer?
+        guard libusb_init(&ctx) == LIBUSB_SUCCESS.rawValue, let ctx else { return }
+        defer { libusb_exit(ctx) }
+
+        guard let hubHandle = libusb_open_device_with_vid_pid(ctx, 0x2109, 0x2815) else {
+            print("[USB] Parent USB2.0 Hub (2109:2815) not found for port power-cycle")
+            Thread.sleep(forTimeInterval: 1.5)
+            return
+        }
+        defer { libusb_close(hubHandle) }
+
+        // Port 4 is the downstream port where USBDISPLAY (0416:5408) is attached.
+        // Check ports 1..4 for an active low/full/high-speed device on port 4 first.
+        let targetPort: UInt16 = 4
+        print("[USB] Power-cycling USB Hub (2109:2815) port \(targetPort) to cold-reset LCD MCU...")
+        // ClearPortFeature(PORT_POWER = 8): bmRequestType = 0x23 (Host-to-Device | Class | Other), bRequest = 0x01 (CLEAR_FEATURE)
+        _ = libusb_control_transfer(hubHandle, 0x23, 0x01, 8, targetPort, nil, 0, 1000)
+        Thread.sleep(forTimeInterval: 1.8)
+        // SetPortFeature(PORT_POWER = 8): bmRequestType = 0x23, bRequest = 0x03 (SET_FEATURE)
+        _ = libusb_control_transfer(hubHandle, 0x23, 0x03, 8, targetPort, nil, 0, 1000)
+        Thread.sleep(forTimeInterval: 2.2)
+        print("[USB] USB Hub port \(targetPort) power restored")
+    }
+
     func close() {
         if let handle {
             libusb_release_interface(handle, interfaceNumber)

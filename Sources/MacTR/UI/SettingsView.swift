@@ -93,7 +93,12 @@ struct SettingsView: View {
                         Text(kind.rawValue).tag(kind.rawValue)
                     }
                 }
-                Text("经典 / 初音未来(teal+洋红)/ 罗德岛(琥珀 HUD)——立即生效")
+                Picker("副屏色彩校准", selection: $state.lcdColorProfile) {
+                    ForEach(LCDColorProfile.allCases) { profile in
+                        Text(profile.rawValue).tag(profile)
+                    }
+                }
+                Text("针对利民副屏与 Mac 广色域屏幕的色差提供 5 档硬件色彩校准，切换后立即在副屏生效")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -14,9 +14,10 @@ import Foundation
 
 // MARK: - Data Structures
 
-enum AgentKind: String, Sendable {
+enum AgentKind: String, Sendable, CaseIterable {
     case claude = "Claude"
     case codex = "Codex"
+    case gemini = "Gemini"
 }
 
 /// One live/recent CLI session — a single card in the control-tower list.
@@ -55,8 +56,10 @@ struct AgentsSnapshot: Sendable {
     let entries: [AgentEntry]
     let claudeAvailable: Bool
     let codexAvailable: Bool
+    var geminiAvailable: Bool = false
     let claudeTodayTokens: UInt64
     let codexTodayTokens: UInt64
+    var geminiTodayTokens: UInt64 = 0
     let codexQuotaUsedPercent: Double?
     let codexQuotaResetsAt: Date?
     var recentEvents: [AgentEvent] = []
@@ -97,6 +100,10 @@ final class AgentUsageCollector: @unchecked Sendable {
     private var codexOffsets: [String: UInt64] = [:]
     private var codexInput: UInt64 = 0
     private var codexOutput: UInt64 = 0
+    private var geminiOffsets: [String: UInt64] = [:]
+    private var geminiSeenSteps: Set<String> = []
+    private var geminiInput: UInt64 = 0
+    private var geminiOutput: UInt64 = 0
 
     // Attention edge tracking — flash only for the first N seconds after the
     // waiting/done state appears, tracked PER session id (multiple agents at once).
@@ -151,10 +158,15 @@ final class AgentUsageCollector: @unchecked Sendable {
         rolloverIfNeeded()
         let (cEntries, cTokens, cAvail) = collectClaude()
         let (xEntries, xTokens, xAvail, qUsed, qResets) = collectCodex()
-        let all = cEntries + xEntries
+        let (gEntries, gTokens, gAvail) = collectGemini()
+        let all = cEntries + xEntries + gEntries
         let liveIDs = Set(all.map { $0.id })
         let paths = Set(all.map { $0.id.components(separatedBy: ":").last ?? "" })
-        toolFeeds = toolFeeds.filter { paths.contains(($0.key as NSString).lastPathComponent) || paths.contains((($0.key as NSString).lastPathComponent as NSString).deletingPathExtension) }
+        toolFeeds = toolFeeds.filter {
+            paths.contains(($0.key as NSString).lastPathComponent)
+                || paths.contains((($0.key as NSString).lastPathComponent as NSString).deletingPathExtension)
+                || paths.contains(where: { !$0.isEmpty && $0.count > 6 && $0 != "transcript.jsonl" && $0 != "transcript" })
+        }
         // Drop flash state for sessions that aged out of the list.
         attentionSince = attentionSince.filter { liveIDs.contains($0.key) }
         prevWaiting = prevWaiting.intersection(liveIDs)
@@ -181,7 +193,9 @@ final class AgentUsageCollector: @unchecked Sendable {
 
         var snap = AgentsSnapshot(entries: all,
                                   claudeAvailable: cAvail, codexAvailable: xAvail,
+                                  geminiAvailable: gAvail,
                                   claudeTodayTokens: cTokens, codexTodayTokens: xTokens,
+                                  geminiTodayTokens: gTokens,
                                   codexQuotaUsedPercent: qUsed, codexQuotaResetsAt: qResets)
         snap.recentEvents = Array(eventLog.suffix(8).reversed())  // newest first
         return snap
@@ -225,6 +239,7 @@ final class AgentUsageCollector: @unchecked Sendable {
 
         claudeOffsets = [:]; claudeSeenIDs = []; claudeInput = 0; claudeOutput = 0
         codexOffsets = [:]; codexInput = 0; codexOutput = 0
+        geminiOffsets = [:]; geminiSeenSteps = []; geminiInput = 0; geminiOutput = 0
     }
 
     // MARK: - Claude
@@ -836,6 +851,156 @@ final class AgentUsageCollector: @unchecked Sendable {
         }
         let activity = message ?? reasoning
         return (project, activity, attention, waitingFor)
+    }
+
+    // MARK: - Gemini (Antigravity CLI)
+
+    private func collectGemini() -> (entries: [AgentEntry], tokens: UInt64, available: Bool) {
+        let root = home + "/.gemini/antigravity-cli/brain"
+        guard fm.fileExists(atPath: root) else { return ([], 0, false) }
+
+        let todayStart = Calendar.current.startOfDay(for: Date())
+        let now = Date()
+        var recent: [(convID: String, path: String, mtime: Date)] = []
+
+        for convDir in (try? fm.contentsOfDirectory(atPath: root)) ?? [] {
+            let path = root + "/" + convDir + "/.system_generated/logs/transcript.jsonl"
+            guard let attrs = try? fm.attributesOfItem(atPath: path),
+                  let mtime = attrs[.modificationDate] as? Date
+            else { continue }
+
+            if mtime >= todayStart {
+                let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+                consumeNewLines(path: path, size: size, offsets: &geminiOffsets,
+                                prefilter: "\"PLANNER_RESPONSE\"") { line in
+                    self.accumulateGeminiLine(line, convID: convDir)
+                }
+            }
+            if now.timeIntervalSince(mtime) <= liveWindow {
+                recent.append((convDir, path, mtime))
+            }
+        }
+
+        recent.sort { $0.mtime > $1.mtime }
+        var entries: [AgentEntry] = []
+        for item in recent.prefix(maxEntriesPerKind) {
+            let ago = max(0, Int(now.timeIntervalSince(item.mtime)))
+            let (proj, message, rawWaiting, waitingFor, step, model) = geminiActivity(path: item.path, convID: item.convID)
+            let id = "gemini:" + item.convID
+            let (waiting, flash) = attentionState(id: id, rawWaiting: rawWaiting, ago: ago,
+                                                  persistent: waitingFor != nil)
+            let working = !rawWaiting && ago < 120
+            entries.append(AgentEntry(
+                kind: .gemini, id: id, project: proj ?? String(item.convID.prefix(8)), message: message,
+                secondsSinceActive: ago, waiting: waiting, flash: flash, isWorking: working,
+                stepCurrent: step?.current, stepTotal: step?.total, stepText: step?.text,
+                waitingFor: waitingFor, model: model,
+                toolSignal: AgentToolSignal.latest(in: tailLines(path: item.path, maxBytes: 64 * 1024), kind: .gemini),
+                recentTools: recentTools(path: item.path, kind: .gemini)))
+        }
+        return (entries, geminiInput + geminiOutput, true)
+    }
+
+    private func accumulateGeminiLine(_ line: String, convID: String) {
+        guard let obj = parseJSON(line),
+              obj["type"] as? String == "PLANNER_RESPONSE",
+              let ts = obj["created_at"] as? String, ts >= todayStartISO
+        else { return }
+        if let stepIdx = obj["step_index"] as? Int {
+            guard geminiSeenSteps.insert("\(convID):\(stepIdx)").inserted else { return }
+        }
+        geminiInput += uint(obj["input_tokens"])
+        geminiOutput += uint(obj["output_tokens"])
+    }
+
+    private func geminiActivity(path: String, convID: String)
+        -> (project: String?, activity: String?, attention: Bool, waitingFor: String?,
+            step: (current: Int, total: Int, text: String)?, model: String?) {
+        var project: String?
+        var model: String?
+        var message: String?
+        var attention = false
+        var waitingFor: String?
+        var stateDetermined = false
+        var crossedUserTurn = false
+        var step: (Int, Int, String)?
+
+        for line in tailLines(path: path, maxBytes: 256 * 1024).reversed() {
+            guard let obj = parseJSON(line),
+                  let type = obj["type"] as? String
+            else { continue }
+
+            if type == "USER_INPUT" {
+                crossedUserTurn = true
+                if !stateDetermined {
+                    attention = false
+                    stateDetermined = true
+                }
+                continue
+            }
+
+            if type == "GENERIC" {
+                if !stateDetermined {
+                    attention = false
+                    stateDetermined = true
+                }
+                continue
+            }
+
+            guard type == "PLANNER_RESPONSE" else { continue }
+            if model == nil, let m = obj["model"] as? String { model = m }
+            let calls = obj["tool_calls"] as? [[String: Any]] ?? []
+            if project == nil {
+                for call in calls {
+                    if let args = call["args"] as? [String: Any],
+                       let p = (args["Path"] as? String) ?? (args["CommandLine"] as? String) {
+                        if p.contains("mac-thermalright-ai-monitor") || p.contains("FunTR") {
+                            project = "FunTR"; break
+                        } else if p.contains("/work/aw/") {
+                            project = "aw"; break
+                        }
+                    }
+                }
+            }
+            if step == nil, !crossedUserTurn {
+                for call in calls where call["name"] as? String == "update_steps" {
+                    if let args = call["args"] as? [String: Any],
+                       let stepsRaw = args["steps"] as? String {
+                        step = parseGeminiSteps(stepsRaw)
+                    }
+                }
+            }
+            if message == nil, let content = obj["content"] as? String {
+                let c = cleanMultiline(content)
+                if !c.isEmpty { message = c }
+            }
+            if !stateDetermined {
+                let hasAsk = calls.contains { $0["name"] as? String == "ask_question" }
+                if hasAsk {
+                    attention = true
+                    waitingFor = "input needed"
+                } else {
+                    attention = calls.isEmpty && (obj["status"] as? String == "DONE")
+                }
+                stateDetermined = true
+            }
+            if message != nil && stateDetermined && (step != nil || crossedUserTurn) { break }
+        }
+        return (project ?? "Antigravity", message, attention, waitingFor, step, model)
+    }
+
+    private func parseGeminiSteps(_ raw: String) -> (Int, Int, String)? {
+        guard let data = raw.data(using: .utf8),
+              let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
+              !arr.isEmpty else { return nil }
+        let total = arr.count
+        if let i = arr.firstIndex(where: { $0["status"] as? String == "in_progress" }) {
+            return (i + 1, total, clean(arr[i]["title"] as? String ?? ""))
+        }
+        if let i = arr.firstIndex(where: { $0["status"] as? String != "done" }) {
+            return (i + 1, total, clean(arr[i]["title"] as? String ?? ""))
+        }
+        return (total, total, clean(arr.last?["title"] as? String ?? ""))
     }
 
     /// Pull a JSON string value by key via substring scan — cheaper than parsing,

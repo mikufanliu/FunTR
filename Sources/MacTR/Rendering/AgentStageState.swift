@@ -21,6 +21,17 @@ struct AgentToolSignal: Equatable, Sendable {
                    let name = payload["name"] as? String {
                     return AgentToolSignal(id: id, name: String(name.prefix(80)), failed: false)
                 }
+            } else if kind == .gemini {
+                let type = object["type"] as? String
+                if type == "USER_INPUT" { return nil }
+                guard type == "PLANNER_RESPONSE",
+                      let stepIdx = object["step_index"] as? Int,
+                      let calls = object["tool_calls"] as? [[String: Any]],
+                      let last = calls.last,
+                      let name = last["name"] as? String else { continue }
+                let failed = (object["status"] as? String) == "ERROR"
+                return AgentToolSignal(id: "g-\(stepIdx)-\(calls.count - 1)",
+                                       name: String(name.prefix(80)), failed: failed)
             } else {
                 guard object["isSidechain"] as? Bool != true,
                       let message = object["message"] as? [String: Any] else { continue }
@@ -75,6 +86,41 @@ enum EnergyPhase: String {
     case charging = "蓄能", critical = "临界", erupting = "喷发", cooling = "回落"
 }
 
+enum SlotComboKind: Equatable, Sendable {
+    case jackpot(String)     // 3 identical character cards (e.g. "JACKPOT · 双子猫娘 3X!")
+    case trinity             // Gemini + Claude + ChatGPT ("AI 御三家 · TRINITY!")
+    case cnAlliance          // 3 Chinese AI models: DeepSeek/Qwen/Kimi/GLM/Doubao ("国产之光 · 羁绊!")
+    case twinStars(String)   // Any pair of identical character cards ("TWIN COMBO · 双星 2X!")
+    case fullHouse           // 3 distinct cards ("CREW SYNERGY · 满员协同!")
+
+    var badge: String {
+        switch self {
+        case .jackpot(let name): "JACKPOT · \(name) 3X"
+        case .trinity:           "TRINITY · AI御三家"
+        case .cnAlliance:        "COMBO · 国产之光"
+        case .twinStars(let n):  "2X COMBO · \(n)"
+        case .fullHouse:         "SYNERGY · 满员出击"
+        }
+    }
+
+    var multiplier: String {
+        switch self {
+        case .jackpot:   "MAX 777×"
+        case .trinity:   "SSR 500×"
+        case .cnAlliance:"SSR 300×"
+        case .twinStars: "SR  200×"
+        case .fullHouse: "R   100×"
+        }
+    }
+
+    var isSuper: Bool {
+        switch self {
+        case .jackpot, .trinity, .cnAlliance: true
+        case .twinStars, .fullHouse: false
+        }
+    }
+}
+
 struct AgentStageState {
     static let threshold = 20
     static let eruptionDuration = 2.4
@@ -84,8 +130,17 @@ struct AgentStageState {
     private(set) var energy = 0
     var queued: Int { queuedTools.count }
     private var queuedTools: [AgentToolCategory] = []
+    private var queuedKinds: [AgentKind] = []
+    private var queuedCards: [Int] = []
     private var roundTools: [AgentToolCategory] = []
+    private var roundCards: [Int] = []
+    private(set) var energySources: [AgentKind] = []
+    private(set) var lastPulseKind: AgentKind = .gemini
+    private(set) var lastToolCategory: AgentToolCategory = .run
+    private(set) var lastToolName: String = "Run"
     private(set) var stopTargets: [AgentToolCategory] = [.unknown, .unknown, .unknown]
+    private(set) var stopCardTargets: [Int] = [0, 1, 2]
+    private var totalObservedCalls = 0
     private(set) var cycle = 0
     private(set) var eruptions = 0
     private(set) var phase = EnergyPhase.charging
@@ -113,15 +168,29 @@ struct AgentStageState {
             for tool in tools where !known.contains(tool.id) {
                 known.append(tool.id)
                 pulseAt[entry.id] = animationTime
+                lastPulseKind = entry.kind
+                totalObservedCalls += 1
+                let cat = AgentToolCategory(name: tool.name)
+                lastToolCategory = cat
+                lastToolName = tool.name
+                let cardIdx = Self.pickCardIndex(toolID: tool.id, category: cat, kind: entry.kind, seq: totalObservedCalls)
                 if energy < Self.threshold && (phase == .charging || phase == .critical) {
                     energy += 1
-                    roundTools.append(AgentToolCategory(name: tool.name))
+                    energySources.append(entry.kind)
+                    energySources = Array(energySources.suffix(Self.threshold))
+                    roundTools.append(cat)
                     roundTools = Array(roundTools.suffix(3))
+                    roundCards.append(cardIdx)
+                    roundCards = Array(roundCards.suffix(3))
                     if energy >= 16 { phase = .critical }
                     if energy == Self.threshold { phaseTime = 0; freezeTargets() }
                 } else {
                     // shortcut: retain at most two future cycles; use a durable queue for full accounting.
-                    if queuedTools.count < Self.threshold * 2 { queuedTools.append(AgentToolCategory(name: tool.name)) }
+                    if queuedTools.count < Self.threshold * 2 {
+                        queuedTools.append(cat)
+                        queuedKinds.append(entry.kind)
+                        queuedCards.append(cardIdx)
+                    }
                 }
             }
             seen[entry.id] = Array(known.suffix(256))
@@ -144,7 +213,11 @@ struct AgentStageState {
             cycle += 1
             energy = min(Self.threshold, queuedTools.count)
             roundTools = Array(queuedTools.prefix(energy).suffix(3))
+            roundCards = Array(queuedCards.prefix(energy).suffix(3))
+            energySources = Array(queuedKinds.prefix(energy))
             queuedTools.removeFirst(energy)
+            queuedKinds.removeFirst(min(energy, queuedKinds.count))
+            queuedCards.removeFirst(min(energy, queuedCards.count))
             if energy == Self.threshold { freezeTargets() }
             phase = energy >= 16 ? .critical : .charging
             phaseTime = 0
@@ -153,6 +226,50 @@ struct AgentStageState {
 
     private mutating func freezeTargets() {
         stopTargets = Array(repeating: .unknown, count: max(0, 3-roundTools.count)) + roundTools
+        if stopTargets.count == 3 && Set(stopTargets).count == 1 {
+            // 3 identical tool categories -> guarantee a 3-of-a-kind character JACKPOT!
+            let c = (stopTargets[0].rawValue + cycle) % 9
+            stopCardTargets = [c, c, c]
+        } else {
+            let fallback = stopTargets.enumerated().map { ($0.element.rawValue * 2 + $0.offset * 3 + cycle) % 9 }
+            stopCardTargets = roundCards.count == 3 ? roundCards : fallback
+        }
+    }
+
+    static func pickCardIndex(toolID: String, category: AgentToolCategory, kind: AgentKind, seq: Int) -> Int {
+        // Walk through all 9 heroines evenly as tools fire, shifted by category & kind so all 9 appear frequently!
+        let kindShift = kind == .gemini ? 0 : (kind == .codex ? 3 : 6)
+        return (seq + category.rawValue * 2 + kindShift) % 9
+    }
+
+    /// Maps the 3 reel stop targets to 3 AI Crew Pass heroine cards (indices 0..<9),
+    /// and evaluates the resulting Slot Machine Combo!
+    var stopCardIndices: [Int] {
+        stopCardTargets
+    }
+
+    var activeCombo: SlotComboKind {
+        let cards = stopCardTargets.map { CrewPassAsset.card(at: $0) }
+        let keys = cards.map(\.key)
+        let names = cards.map(\.name)
+        if keys[0] == keys[1] && keys[1] == keys[2] {
+            return .jackpot(names[0])
+        }
+        let keySet = Set(keys)
+        if keySet == Set(["gemini", "claude", "gpt"]) {
+            return .trinity
+        }
+        let cnPool: Set<String> = ["deepseek", "qwen", "kimi", "glm", "doubao"]
+        if keySet.count == 3 && keySet.isSubset(of: cnPool) {
+            return .cnAlliance
+        }
+        if keys[0] == keys[1] || keys[0] == keys[2] {
+            return .twinStars(names[0])
+        }
+        if keys[1] == keys[2] {
+            return .twinStars(names[1])
+        }
+        return .fullHouse
     }
 
     var pressure: Double {
@@ -211,7 +328,8 @@ struct AgentToolFeed {
 
 extension AgentToolSignal {
     static func calls(in line: String, kind: AgentKind) -> [Self] {
-        guard line.contains(kind == .codex ? "call_id" : "tool_use"),
+        let keyword = kind == .codex ? "call_id" : (kind == .gemini ? "tool_calls" : "tool_use")
+        guard line.contains(keyword),
               let data = line.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
         if kind == .codex {
@@ -219,6 +337,15 @@ extension AgentToolSignal {
                   ["function_call", "custom_tool_call"].contains(p["type"] as? String ?? ""),
                   let id = p["call_id"] as? String, let name = p["name"] as? String else { return [] }
             return [.init(id: String(id.prefix(200)), name: String(name.prefix(80)), failed: false)]
+        }
+        if kind == .gemini {
+            guard object["type"] as? String == "PLANNER_RESPONSE",
+                  let stepIdx = object["step_index"] as? Int,
+                  let calls = object["tool_calls"] as? [[String: Any]] else { return [] }
+            return calls.enumerated().compactMap { idx, call in
+                guard let name = call["name"] as? String else { return nil }
+                return .init(id: "g-\(stepIdx)-\(idx)", name: String(name.prefix(80)), failed: false)
+            }
         }
         guard object["isSidechain"] as? Bool != true,
               let message = object["message"] as? [String: Any],
@@ -233,12 +360,24 @@ extension AgentToolSignal {
 
 /// Presentation-only motion. Energy and targets are owned exclusively by AgentStageState.
 struct AgentStageMotion {
-    static let stopTimes = [0.48, 0.70, 0.90]
+    static let stopTimes = [1.05, 1.50, 1.95]
+    static let spinTurns = [2.0, 3.0, 4.0]
     static let reelRatio = 1.2 * 28/32
+    static let reelPermutations: [[Int]] = [
+        [0, 1, 2, 3, 4, 5, 6, 7, 8],
+        [3, 7, 1, 5, 0, 8, 2, 6, 4],
+        [6, 2, 8, 1, 7, 3, 5, 0, 4]
+    ]
+    static func slotPosition(reel: Int, cardIndex: Int) -> Int {
+        let perm = reelPermutations[reel % 3]
+        return perm[cardIndex % perm.count]
+    }
     private(set) var wheelAngle = 0.0
-    private(set) var reelAngles = [0.0, 0.42, 0.84]
+    private(set) var reelAngles = [0.0, 1.18, 2.75]
     private(set) var stopped = [false, false, false]
     private(set) var latch = 0.0
+    private(set) var turbineAngle = 0.0
+    private(set) var turbineRPM = 0
     private var stopCycle: Int?
     private var heldCycle: Int?
     private var starts = [0.0, 0.0, 0.0]
@@ -254,37 +393,70 @@ struct AgentStageMotion {
             stopped = [false, false, false]
         }
         let full = state.energy == 20 && state.phase == .critical
-        if full && stopCycle != state.cycle {
+        let erupting = state.phase == .erupting
+        let faceCount = Double(max(1, CrewPassAsset.cards.count)) // 9 heroine faces per drum
+        if erupting && stopCycle != state.cycle {
             stopCycle = state.cycle
             starts = reelAngles
-            ends = zip(starts, state.stopTargets).map { start, category in
-                let target = -Double(category.rawValue)*2*Double.pi/Double(AgentToolCategory.allCases.count)
-                let delta = atan2(sin(target-start), cos(target-start))
-                return start + delta
+            ends = (0..<3).map { i in
+                let start = starts[i]
+                let cardIdx = state.stopCardIndices[i]
+                let slotIdx = Self.slotPosition(reel: i, cardIndex: cardIdx)
+                let target = -Double(slotIdx) * 2 * Double.pi / faceCount
+                var delta = atan2(sin(target-start), cos(target-start))
+                if delta < 0 { delta += 2 * Double.pi }
+                return start + Self.spinTurns[i] * 2 * Double.pi + delta
             }
         }
-        let turning = working && stopCycle == nil || full && state.phaseTime < Self.stopTimes[2]
+        let turning = working || full || erupting
         if turning && !reducedMotion {
-            let delta = dt*(0.018 + state.pressure*state.pressure*0.11)
+            // Smooth, readable cruise speed during charging, with distinct speed ratios + asynchronous cadence modulation per reel!
+            let recentPulse = state.pulseAt.values.map { max(0, 1 - (state.animationTime - $0) / 0.40) }.max() ?? 0
+            let pulseKick = recentPulse * 0.16
+            let boost = erupting ? 0.50 : (full ? 0.22 : state.pressure * 0.08)
+            let delta = dt * (0.08 + boost + pulseKick)
             wheelAngle += delta
-            if stopCycle == nil { reelAngles = reelAngles.map { $0+delta*10*Self.reelRatio } }
+            if !erupting && state.phase != .cooling {
+                let baseSpeeds = [0.72, 1.15, 1.68]
+                let phaseOffsets = [0.0, 2.1, 4.3]
+                for i in 0..<3 {
+                    let wave = 1.0 + 0.28 * sin(state.animationTime * (1.3 + Double(i) * 0.45) + phaseOffsets[i])
+                    reelAngles[i] += delta * 2.6 * Self.reelRatio * baseSpeeds[i] * wave
+                }
+            }
+        }
+        // Jet-driven impulse turbine speed: idles with system pressure, surges to 9980 RPM when blasted by the jet.
+        let jetSurge: Double
+        if erupting {
+            jetSurge = 1.0
+        } else if full {
+            jetSurge = 0.45 + 0.35 * min(1, state.phaseTime)
+        } else if state.phase == .cooling {
+            jetSurge = max(0, 1 - state.phaseTime / AgentStageState.cooldownDuration) * 0.55
+        } else {
+            jetSurge = (working ? 0.14 : 0.04) + state.pressure * 0.28
+        }
+        turbineRPM = reducedMotion ? (erupting ? 9980 : Int(480 + state.pressure * 1800))
+            : min(9980, Int(420 + jetSurge * 9560))
+        if !reducedMotion {
+            turbineAngle += dt * (1.2 + jetSurge * 28.0)
         }
         if stopCycle != nil {
-            if full {
+            if erupting {
                 for i in 0..<3 {
-                    let u = min(1, max(0, state.phaseTime/Self.stopTimes[i]))
-                    // Reduced motion keeps a fixed cylinder until the semantic stop, then shows its target.
-                    if !reducedMotion || u == 1 { reelAngles[i] = starts[i]+(ends[i]-starts[i])*u*u*(3-2*u) }
+                    let u = min(1, max(0, state.phaseTime / Self.stopTimes[i]))
+                    // Fast jet-driven spin that smoothly brakes into the target slot.
+                    let eased = 1 - pow(1 - u, 2.2)
+                    if !reducedMotion || u == 1 {
+                        reelAngles[i] = starts[i] + (ends[i] - starts[i]) * eased
+                    }
                     stopped[i] = u == 1
                 }
-                latch = min(1, max(0, (state.phaseTime-Self.stopTimes[2])/0.08))
-            } else if state.phase == .erupting {
-                reelAngles = ends
-                stopped = [true, true, true]
-                latch = 1
+                latch = min(1, max(0, (state.phaseTime - Self.stopTimes[2]) / 0.12))
             } else if state.phase == .cooling {
-                latch = max(0, 1-state.phaseTime/0.8)
-                if latch == 0 { stopped = [false, false, false] }
+                reelAngles = ends
+                latch = max(0, 1 - state.phaseTime / 0.8)
+                if latch == 0 { stopped = [false, false, false] } else { stopped = [true, true, true] }
             }
         } else {
             latch = 0
@@ -307,11 +479,12 @@ struct AgentStageScene {
         let beat = max(0, time).truncatingRemainder(dividingBy: 16)
         let count = min(20, Int(beat/0.4))
         let names = ["Read", "Edit", "Run", "Search", "Tool"]
+        let kinds: [AgentKind] = [.gemini, .codex, .claude, .gemini]
         return (0..<4).map { i in
             let calls = (0..<count).filter { $0%4 == i }.map {
                 AgentToolSignal(id: "demo-\(cycle)-\($0)", name: names[($0+cycle)%names.count], failed: false)
             }
-            return AgentEntry(kind: i%2 == 0 ? .codex : .claude, id: "demo-\(i)", project: nil,
+            return AgentEntry(kind: kinds[i], id: "demo-\(i)", project: nil,
                               message: nil, secondsSinceActive: 0, waiting: beat > 8.1, flash: false,
                               isWorking: beat <= 8.1, stepCurrent: nil, stepTotal: nil, stepText: nil,
                               toolSignal: calls.last, recentTools: calls)

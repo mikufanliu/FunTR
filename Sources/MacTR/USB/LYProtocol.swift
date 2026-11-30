@@ -33,7 +33,7 @@ private let chunkSize = 512
 private let chunkHeaderSize = 16
 private let chunkDataSize = 496  // 512 - 16
 private let usbWriteSize = 4096
-private let maxJPEGSize = 650_000
+private let maxJPEGSize = 360_000
 
 // PM → FBL overrides
 private let pmToFBL: [Int: Int] = [
@@ -60,6 +60,7 @@ enum LYProtocol {
 
     /// Perform USB handshake with the LCD device.
     /// Sends 2048-byte init packet, reads 512-byte response, extracts device info.
+    /// Automatically recovers via `resetAndClearHalt()` if the endpoint timed out after Mac sleep/wake.
     static func handshake(device: USBDevice) throws -> DeviceInfo {
         // Build 2048-byte handshake payload
         var payload = Data(count: 2048)
@@ -67,12 +68,27 @@ enum LYProtocol {
             payload[i] = byte
         }
 
-        // Send handshake
-        _ = try device.bulkWrite(payload, timeout: 1000)
-        print("[LY] Handshake sent (2048 bytes)")
-
-        // Read response
-        let resp = try device.bulkRead(size: 512, timeout: 1000)
+        // Send handshake (with automatic USB reset + Hub port power-cycle if MCU hung after sleep/wake)
+        let resp: Data
+        do {
+            _ = try device.bulkWrite(payload, timeout: 1500)
+            print("[LY] Handshake sent (2048 bytes)")
+            resp = try device.bulkRead(size: 512, timeout: 1500)
+        } catch {
+            print("[LY] Initial handshake timed out (\(error)), trying USB reset...")
+            do {
+                try device.resetAndReopen(powerCycleHub: false)
+                _ = try device.bulkWrite(payload, timeout: 1800)
+                print("[LY] Handshake sent after USB reset (2048 bytes)")
+                resp = try device.bulkRead(size: 512, timeout: 1800)
+            } catch {
+                print("[LY] USB reset did not wake MCU (\(error)), power-cycling USB Hub port...")
+                try device.resetAndReopen(powerCycleHub: true)
+                _ = try device.bulkWrite(payload, timeout: 2500)
+                print("[LY] Handshake sent after Hub power-cycle (2048 bytes)")
+                resp = try device.bulkRead(size: 512, timeout: 2500)
+            }
+        }
         print("[LY] Response: \(resp.count) bytes")
         print("[LY] Hex (first 48): \(resp.prefix(48).map { String(format: "%02x", $0) }.joined(separator: " "))")
 

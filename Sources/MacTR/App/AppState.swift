@@ -17,6 +17,11 @@ extension Notification.Name {
 enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     case systemMonitor = "System Monitor"
     case wastelandReels = "废土滚筒"
+    case comicSlots = "美漫老虎机"
+    case arcadeRoulette = "街机水果机"
+    case fighterArena = "AI格斗擂台"
+    case cyberBartender = "赛博调酒馆"
+    case coinPusher = "黄金推币机"
 
     var id: String { rawValue }
     var isAgent: Bool { self != .systemMonitor }
@@ -24,6 +29,11 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .systemMonitor: "system"
         case .wastelandReels: "reels"
+        case .comicSlots: "slots"
+        case .arcadeRoulette: "roulette"
+        case .fighterArena: "fighter"
+        case .cyberBartender: "bartender"
+        case .coinPusher: "pusher"
         }
     }
 
@@ -50,6 +60,16 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum LCDColorProfile: String, CaseIterable, Identifiable, Sendable {
+    case macMatch = "拟真校准 (对齐Mac)"
+    case rawSRGB  = "原色直出 (无滤镜)"
+    case warmRich = "暖色浓郁 (压冷光)"
+    case coolClear = "清透冷调 (去发黄)"
+    case deepBlack = "深邃暗场 (压泛白)"
+
+    var id: String { rawValue }
+}
+
 // MARK: - AppState
 
 @Observable
@@ -68,6 +88,15 @@ final class AppState {
     var brightness: Int = 5
     var refreshInterval: Double = 0.5
     var rotateDisplay: Bool = false
+    var lcdColorProfile: LCDColorProfile = {
+        let raw = UserDefaults.standard.string(forKey: "lcdColorProfile") ?? LCDColorProfile.macMatch.rawValue
+        return LCDColorProfile(rawValue: raw) ?? .macMatch
+    }() {
+        didSet {
+            UserDefaults.standard.set(lcdColorProfile.rawValue, forKey: "lcdColorProfile")
+            JPEGEncoder.colorProfile = lcdColorProfile
+        }
+    }
 
     // Show the ambient room screensaver while the screen is locked (persisted).
     var screensaverEnabled: Bool = UserDefaults.standard.object(forKey: "screensaverEnabled") as? Bool ?? true {
@@ -108,6 +137,7 @@ final class AppState {
 
     func start() {
         UserDefaults.standard.set(currentSet.rawValue, forKey: "displaySet")
+        JPEGEncoder.colorProfile = lcdColorProfile
         applyTheme()
         let eng = DisplayEngine { [weak self] status in
             Task { @MainActor in
@@ -302,7 +332,11 @@ final class DisplayEngine: @unchecked Sendable {
             runFrameLoop(device: dev, info: info)
         } catch {
             dev.close()
-            postStatus(connected: false, message: "Handshake failed")
+            postStatus(connected: false, message: "Handshake failed — retrying...")
+            usbQueue.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                guard let self, !self.running else { return }
+                self.connectAndRun()
+            }
         }
     }
 
@@ -330,7 +364,7 @@ final class DisplayEngine: @unchecked Sendable {
             let high = (currentSet == .systemMonitor) && monitorRenderer.wantsHighFrameRate()
             let frameInterval: Double
             if high || currentSet.isAgent {
-                frameInterval = 1.0 / 15.0
+                frameInterval = 1.0 / 24.0
             } else if currentSet == .systemMonitor {
                 frameInterval = 1.0 / 12.0
             } else {
@@ -351,7 +385,8 @@ final class DisplayEngine: @unchecked Sendable {
                 let jpeg: Data?
 
                 switch set {
-                case .systemMonitor, .wastelandReels:
+                case .systemMonitor, .wastelandReels, .comicSlots, .arcadeRoulette,
+                     .fighterArena, .cyberBartender, .coinPusher:
                     if let image = monitorRenderer.render(displaySet: set) {
                         jpeg = JPEGEncoder.encode(image, brightness: bright, rotate: rotate)
                     } else {

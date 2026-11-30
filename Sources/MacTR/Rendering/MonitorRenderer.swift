@@ -15,6 +15,11 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     private let collector = SystemMetricsCollector()
     private let agentCollector = AgentUsageCollector()
     private let agentStage = AgentStageRenderer()
+    private let comicSlot = ComicSlotRenderer()
+    private let arcadeRoulette = ArcadeRouletteRenderer()
+    private let fighterArena = FighterArenaRenderer()
+    private let cyberBartender = CyberBartenderRenderer()
+    private let coinPusher = CoinPusherRenderer()
     private var stageScene = AgentStageScene()
     private let stageBegan = Date.timeIntervalSinceReferenceDate
     var stageDemoTime: TimeInterval?
@@ -108,8 +113,10 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
         }
         return AgentsSnapshot(entries: flashed,
                               claudeAvailable: s.claudeAvailable, codexAvailable: s.codexAvailable,
+                              geminiAvailable: s.geminiAvailable,
                               claudeTodayTokens: s.claudeTodayTokens,
                               codexTodayTokens: s.codexTodayTokens,
+                              geminiTodayTokens: s.geminiTodayTokens,
                               codexQuotaUsedPercent: s.codexQuotaUsedPercent,
                               codexQuotaResetsAt: s.codexQuotaResetsAt)
     }
@@ -471,6 +478,16 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
         stageScene.update(stageEntries, at: time, reducedMotion: reduced)
         if saver {
             renderScreensaver(ctx)
+        } else if set == .comicSlots {
+            comicSlot.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
+        } else if set == .arcadeRoulette {
+            arcadeRoulette.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
+        } else if set == .fighterArena {
+            fighterArena.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
+        } else if set == .cyberBartender {
+            cyberBartender.draw(ctx, entries: stageEntries, scene: stageScene, audioPlaying: audioPlaying, demo: demoMode, reducedMotion: reduced)
+        } else if set == .coinPusher {
+            coinPusher.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else if set.isAgent {
             agentStage.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else {
@@ -1070,7 +1087,11 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     }
 
     private func agentAccent(_ k: AgentKind) -> CGColor {
-        k == .claude ? Color.claude : Color.cyan
+        switch k {
+        case .claude: return Color.claude
+        case .codex:  return Color.cyan
+        case .gemini: return Color.magenta
+        }
     }
 
     private func statusColor(_ e: AgentEntry) -> CGColor {
@@ -1287,6 +1308,7 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
 
         // Right: today's token + quota summary (right-aligned).
         var parts: [String] = []
+        if agents.geminiAvailable && agents.geminiTodayTokens > 0 { parts.append("Gemini \(formatTokensCN(agents.geminiTodayTokens))") }
         if agents.claudeAvailable { parts.append("Claude \(formatTokensCN(agents.claudeTodayTokens))") }
         if agents.codexAvailable { parts.append("Codex \(formatTokensCN(agents.codexTodayTokens))") }
         var tok = "Token " + parts.joined(separator: " · ")

@@ -211,7 +211,7 @@ final class PreviewController: NSObject, NSApplicationDelegate, NSWindowDelegate
         // 10fps so the breathing/blink animations look smooth on-screen (metrics
         // themselves are cached and only recomputed every ~2s in the background)
         let stage = DisplaySet.initial().isAgent
-        timer = Timer.scheduledTimer(withTimeInterval: stage ? 1.0 / 15 : 0.1, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: stage ? 1.0 / 30.0 : 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
         refresh()
@@ -429,6 +429,20 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
         menu.addItem(.separator())
 
+        // LCD Color Calibration Submenu — instant switching on the real LCD
+        let colorMenu = NSMenu()
+        for profile in LCDColorProfile.allCases {
+            let pItem = NSMenuItem(title: profile.rawValue, action: #selector(selectColorProfile(_:)), keyEquivalent: "")
+            pItem.target = self
+            pItem.representedObject = profile.rawValue
+            colorMenu.addItem(pItem)
+        }
+        let colorRoot = NSMenuItem(title: "副屏色彩校准", action: nil, keyEquivalent: "")
+        colorRoot.submenu = colorMenu
+        menu.addItem(colorRoot)
+
+        menu.addItem(.separator())
+
         // Reconnect
         reconnectItem = NSMenuItem(title: "Reconnect", action: #selector(reconnect), keyEquivalent: "r")
         reconnectItem.target = self
@@ -484,6 +498,13 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             if let name = item.representedObject as? String {
                 item.state = name == appState.currentSet.rawValue ? .on : .off
             }
+            if let sub = item.submenu {
+                for pItem in sub.items {
+                    if let pName = pItem.representedObject as? String {
+                        pItem.state = pName == appState.lcdColorProfile.rawValue ? .on : .off
+                    }
+                }
+            }
         }
     }
 
@@ -491,6 +512,12 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         guard let name = sender.representedObject as? String, let set = DisplaySet(rawValue: name) else { return }
         appState.currentSet = set
         appState.applySettings()
+        updateMenuItems()
+    }
+
+    @objc private func selectColorProfile(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String, let profile = LCDColorProfile(rawValue: name) else { return }
+        appState.lcdColorProfile = profile
         updateMenuItems()
     }
 
