@@ -211,26 +211,27 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
             // frame for the same reason. Sleep stays outside so the pool is empty
             // while we idle.
             autoreleasepool {
-                // Fast metrics every tick
+                // Fast metrics every tick (0.5s): also poll AI Agent activity every tick
+                // so real tool calls & output feed the Coin Pusher / Fishing / Slots stages with <0.5s latency!
                 let cpu = collector.collectCPU()
                 let mem = collector.collectMemory()
                 let net = collector.collectNetwork()
                 let audio = AudioService.isPlaying()
+                let agents = agentCollector.collect()
                 pinService.refresh()
                 layoutService.refresh()
                 wallpapers.refresh()
                 lock.lock()
-                _cpu = cpu; _mem = mem; _net = net; _audioPlaying = audio
+                _cpu = cpu; _mem = mem; _net = net; _audioPlaying = audio; _agents = agents
                 lock.unlock()
 
                 // Slow metrics every 4th tick (~2s)
                 slowTick += 1
                 if slowTick >= 4 {
                     let temp = collector.collectTemperature()
-                    let agents = agentCollector.collect()
                     let sys = collector.collectSystem()
                     lock.lock()
-                    _temp = temp; _agents = agents; _sys = sys
+                    _temp = temp; _sys = sys
                     lock.unlock()
                     slowTick = 0
                 }

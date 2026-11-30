@@ -19,31 +19,73 @@ import Foundation
 final class CoinPusherRenderer {
     private var backdrop: CGImage?
 
+    private enum SpecialItemKind: Int {
+        case none = 0
+        case goldTower = 1      // 👑 黄金币塔 (8-layer stacked tower pushed across the bed!)
+        case mysteryOrb = 2     // 🔮 幸运扭蛋球 (triggers Backstage Fever Spin when pushed off the cliff!)
+        case diamondGem = 3     // 💎 璀璨钻石 (+2500 bonus when pushed off the cliff!)
+    }
+
     private struct BedToken {
-        let id: Int
-        var xFrac: CGFloat    // -0.84 .. +0.84 across perspective bed width
-        var yDepth: CGFloat   // 0.0 (top shelf ~264) .. 1.02 (front cliff lip ~442)
+        var id: Int
+        var xFrac: CGFloat    // -0.82 .. +0.82 across perspective bed width
+        var yDepth: CGFloat   // 0.0 (top shelf ~258) .. 1.00 (front cliff lip ~430)
         var vy: CGFloat       // downward velocity when falling off the front cliff (> 1.0)
         var vx: CGFloat       // slight horizontal spread when falling
         let cardIndex: Int
         let kind: AgentKind
-        let isGoldChip: Bool
+        var isGoldChip: Bool
+        var specialKind: SpecialItemKind = .none
         var highlightUntil: Double
+    }
+
+    /// Physical in-flight coin launched from the Left Plasma Chutes OR Right Jackpot Cannon
+    /// that arcs through the air and physically lands on the Coin Bed at `(targetXFrac, targetYDepth)`!
+    private struct AirborneShot {
+        let id: Int
+        let startPt: CGPoint
+        let targetXFrac: CGFloat
+        let targetYDepth: CGFloat
+        let arcHeight: CGFloat
+        let cardIndex: Int
+        let kind: AgentKind
+        let isGoldChip: Bool
+        let specialKind: SpecialItemKind
+        let fromCannon: Bool
+        let spawnTime: Double
+        let duration: Double
+    }
+
+    /// Floating score popup (`+500`, `🔮 LUCKY SPIN +3000!`, `👑 币塔崩塌 +5000!`) rising from the front drop tray!
+    private struct TrayDropPopup {
+        let id: Int
+        let x: CGFloat
+        let y: CGFloat
+        let text: String
+        let color: CGColor
+        let spawnTime: Double
+        let duration: Double
     }
 
     private var bedTokens: [BedToken] = []
     private var fallingTokens: [BedToken] = []
+    private var airborneShots: [AirborneShot] = []
+    private var trayPopups: [TrayDropPopup] = []
     private var nextTokenID: Int = 1
     private var lastObservedCalls: Int = -1
     private var lastSimTime: Double?
     private var lastPusherPhase: CGFloat = 0
     private var droppedTotalCount: Int = 0
+    private var bonusTrayScore: Int = 0
     private var eruptSpawnIndex: Int = 0
     private var lastWorkingSpawnTime: Double = 0
     private var lastDropPopupTime: Double = -10
     private var lastDropProject: String = "FunTR"
     private var lastDropTool: String = "RUN"
     private var lastDropKind: AgentKind = .gemini
+    private var luckyGateXFrac: CGFloat = 0.0
+    private var luckyGateHitUntil: Double = -10
+    private var luckySpinUntil: Double = -10
 
     private let bgDeep     = CGColor(red: 0.040, green: 0.025, blue: 0.085, alpha: 1)
     private let bgMid      = CGColor(red: 0.105, green: 0.055, blue: 0.195, alpha: 1)
@@ -105,20 +147,21 @@ final class CoinPusherRenderer {
 
         // =========================================================================================
         // LAYER 3 (ACTIVE MECHANICAL STAGE): Physics-Driven Reciprocating Pusher Bar, Accumulating
-        // 3D Medallion Heap, Chute Exit Drops, Cliff Cascade & Full-Screen Fountain!
+        // 3D Medallion + Coin Tower + Mystery Orb Heap, Airborne Chute/Cannon Shots, & Cliff Cascade!
         // =========================================================================================
         updateTokenPhysics(state: state, agents: agents, time: t, working: working,
                            release: release, reducedMotion: reducedMotion)
         drawReciprocatingPusherAndCoinBed(ctx, state: state, motion: motion, time: t,
                                           working: working, pressure: pressure,
                                           release: release, reducedMotion: reducedMotion)
-        drawChuteExitTumblingCoins(ctx, state: state, agents: agents, time: t,
-                                   working: working, release: release, reducedMotion: reducedMotion)
 
-        // Composite the foreground lower brass rail & front coin heap lip over the bed,
-        // then draw coins actively cascading OVER the front cliff edge so they visibly drop into the tray!
+        // Composite the foreground lower brass rail & front coin heap lip (`y: 432..480`) over the bed,
+        // then draw the Moving Lucky Spin Gate, coins actively cascading OVER the front cliff edge,
+        // and Airborne Chute/Cannon Coins arcing onto the bed!
         drawCGImage(ctx, CoinPusherAsset.foregroundLip, in: CGRect(x: 0, y: 340, width: 1920, height: 140))
+        drawMovingLuckySpinGate(ctx, time: t, release: release)
         drawCliffFallingTokens(ctx, state: state, time: t, release: release)
+        drawAirborneChuteAndCannonShots(ctx, state: state, time: t, release: release)
 
         drawRightJackpotCannonAndScoreboard(ctx, state: state, motion: motion, time: t,
                                             working: working, pressure: pressure,
@@ -328,13 +371,14 @@ final class CoinPusherRenderer {
         // Deep neon cavity backing
         fill(ctx, CGRect(x: 810, y: 128, width: 310, height: 108), radius: 0, color: inkBlack)
 
-        // Wheel rotation angle: spins ONLY when AI is working/pulsing (`motion.wheelAngle`);
-        // parks still when all AI agents are idle so the user can tell at a glance if AI is outputting!
+        // Wheel rotation angle: spins when AI is working/pulsing (`motion.wheelAngle`) OR when a Mystery Orb / Lucky Gate triggered a bonus spin (`time < luckySpinUntil`)!
         let targetCardIdx = state.stopCardIndices[0]
         let baseAngle: Double
         if release || state.phase == .cooling {
             // Lock winning segment `targetCardIdx` right at the top pointer (-pi / 2)
             baseAngle = -.pi / 2.0 - (Double(targetCardIdx) + 0.5) * segAngle
+        } else if time < luckySpinUntil {
+            baseAngle = time * 11.5
         } else {
             baseAngle = motion.wheelAngle * 3.2
         }
@@ -423,70 +467,125 @@ final class CoinPusherRenderer {
         ctx.restoreGState()
     }
 
-    // MARK: - 3. Real AI-Driven Coin Pusher Physics & 9-Heroine Medallion Heap (`x: 520..1400, y: 260..476`)
+    // MARK: - 3. Real AI-Driven Coin Pusher Physics, Special Items & Airborne Cannon/Chute Landing (`x: 520..1400, y: 260..476`)
 
     private func seedInitialBed(at time: Double) {
         bedTokens.removeAll()
         fallingTokens.removeAll()
+        airborneShots.removeAll()
+        trayPopups.removeAll()
         nextTokenID = 1
 
-        // Seed a rich multi-layer initial heap of 36 tokens (gold filler tokens + all 9 AI Heroine medallions)
-        // distributed from the upper shelf (`yDepth: 0.08..0.24`) down to the front cliff (`yDepth: 0.30..0.94`)
+        // Seed a rich multi-layer initial heap of tokens + 2 Golden Coin Towers (`黄金币塔`) + 2 Mystery Orbs (`幸运扭蛋球`) + 2 Diamond Gems (`璀璨蓝钻`)
+        // distributed from the upper shelf (`yDepth: 0.08..0.22`) down to the front cliff (`yDepth: 0.30..0.90`)
         let rows: [(yDepth: CGFloat, count: Int)] = [
             (0.11, 5), // Riding on top of the reciprocating upper shelf
             (0.21, 6), // Near the front lip of the upper shelf
             (0.36, 6), // Upper-mid lower bed
             (0.54, 7), // Mid lower bed
-            (0.73, 7), // Lower-front showcase bed
-            (0.90, 5)  // Teetering right near the front cliff lip (`yDepth = 1.0`)
+            (0.72, 7), // Lower-front showcase bed
+            (0.88, 5)  // Teetering right near the front cliff lip (`yDepth = 0.94`)
         ]
         for (rIdx, row) in rows.enumerated() {
             for k in 0..<row.count {
-                let frac = -0.78 + CGFloat(k) * (1.56 / CGFloat(max(1, row.count - 1)))
-                let jitterX = CGFloat(((rIdx * 7 + k * 13) % 11) - 5) * 0.015
-                let jitterY = CGFloat(((rIdx * 5 + k * 9) % 7) - 3) * 0.014
+                let frac = -0.76 + CGFloat(k) * (1.52 / CGFloat(max(1, row.count - 1)))
+                let jitterX = CGFloat(((rIdx * 7 + k * 13) % 11) - 5) * 0.014
+                let jitterY = CGFloat(((rIdx * 5 + k * 9) % 7) - 3) * 0.012
                 let id = nextTokenID; nextTokenID += 1
                 let cardIdx = (rIdx * 3 + k * 2) % 9
                 let kind: AgentKind = (id % 3 == 0) ? .gemini : ((id % 3 == 1) ? .codex : .claude)
-                // Also interleave pure gold chips behind/between heroine medallions for dense stacked realism!
                 if k < row.count - 1 {
                     let goldID = nextTokenID; nextTokenID += 1
                     bedTokens.append(BedToken(
                         id: goldID,
-                        xFrac: max(-0.84, min(0.84, frac + 0.09 + jitterX * 0.5)),
-                        yDepth: max(0.05, min(0.95, row.yDepth - 0.04 + jitterY)),
+                        xFrac: max(-0.80, min(0.80, frac + 0.09 + jitterX * 0.5)),
+                        yDepth: max(0.05, min(0.91, row.yDepth - 0.03 + jitterY)),
                         vy: 0, vx: 0,
                         cardIndex: (cardIdx + 4) % 9,
                         kind: kind,
                         isGoldChip: true,
+                        specialKind: .none,
                         highlightUntil: 0
                     ))
                 }
+                // Place iconic Arcade Special Prizes right in the coin heap!
+                var special: SpecialItemKind = .none
+                if rIdx == 3 && (k == 2 || k == 4) {
+                    special = .goldTower
+                } else if rIdx == 2 && (k == 1 || k == 4) {
+                    special = .mysteryOrb
+                } else if rIdx == 4 && (k == 1 || k == 5) {
+                    special = .diamondGem
+                }
                 bedTokens.append(BedToken(
                     id: id,
-                    xFrac: max(-0.82, min(0.82, frac + jitterX)),
-                    yDepth: max(0.06, min(0.96, row.yDepth + jitterY)),
+                    xFrac: max(-0.78, min(0.78, frac + jitterX)),
+                    yDepth: max(0.06, min(0.92, row.yDepth + jitterY)),
                     vy: 0, vx: 0,
                     cardIndex: cardIdx,
                     kind: kind,
                     isGoldChip: false,
+                    specialKind: special,
                     highlightUntil: 0
                 ))
             }
         }
     }
 
-    private func spawnTokenFromAIInput(kind: AgentKind, cardIndex: Int, at time: Double, highlight: Bool) {
+    /// Launches a physical airborne coin/prize from the Left Plasma Chutes OR Right Jackpot Cannon (`(1825, 198)`),
+    /// which arcs across the stage and physically lands on the Coin Bed when `duration` elapses!
+    private func launchAirborneCoin(kind: AgentKind, cardIndex: Int, time: Double,
+                                    fromCannon: Bool, special: SpecialItemKind = .none, isGoldChip: Bool = false) {
         let id = nextTokenID; nextTokenID += 1
-        // Drop onto the upper reciprocating shelf (`yDepth: 0.06..0.18`), fanned across `-0.74..+0.74`
-        // with a slight preference toward the left chute for Gemini/Claude and center-right for Codex!
-        let laneSpread = CGFloat(((id * 37) % 100)) / 100.0 // 0.0 .. 0.99
-        let baseX: CGFloat = switch kind {
-        case .gemini: -0.72 + laneSpread * 1.15
-        case .claude: -0.62 + laneSpread * 1.24
-        case .codex:  -0.48 + laneSpread * 1.20
+        let startPt: CGPoint
+        let targetXFrac: CGFloat
+        let targetYDepth: CGFloat
+        let arcH: CGFloat
+        let dur: Double
+
+        if fromCannon {
+            // Blasted out of the Right Jackpot 777 Cannon Muzzle `(1825, 198)` right onto the upper/mid coin bed!
+            startPt = CGPoint(x: 1825, y: 198)
+            let spread = CGFloat(((id * 43) % 140) - 70) / 100.0 // -0.70 .. +0.70
+            targetXFrac = max(-0.76, min(0.76, spread))
+            targetYDepth = 0.08 + CGFloat((id * 29) % 42) * 0.01 // 0.08 .. 0.50 on the upper shelf & mid bed!
+            arcH = 75.0 + CGFloat((id * 17) % 65)
+            dur = 0.48
+        } else {
+            // Shot out of Left Chute 0 (`Gemini`/`Claude` at `478, 268`) or Chute 1 (`Codex` at `592, 262`) onto the upper shelf!
+            startPt = (kind == .codex) ? CGPoint(x: 592, y: 262) : CGPoint(x: 478, y: 268)
+            let laneSpread = CGFloat((id * 37) % 100) / 100.0
+            let baseX: CGFloat = switch kind {
+            case .gemini: -0.68 + laneSpread * 1.15
+            case .claude: -0.58 + laneSpread * 1.20
+            case .codex:  -0.42 + laneSpread * 1.16
+            }
+            targetXFrac = max(-0.76, min(0.76, baseX))
+            targetYDepth = 0.06 + CGFloat((id * 19) % 12) * 0.011
+            arcH = 36.0 + CGFloat((id * 13) % 18)
+            dur = 0.42
         }
-        let xFrac = max(-0.80, min(0.80, baseX))
+
+        airborneShots.append(AirborneShot(
+            id: id,
+            startPt: startPt,
+            targetXFrac: targetXFrac,
+            targetYDepth: targetYDepth,
+            arcHeight: arcH,
+            cardIndex: cardIndex % 9,
+            kind: kind,
+            isGoldChip: isGoldChip,
+            specialKind: special,
+            fromCannon: fromCannon,
+            spawnTime: time,
+            duration: dur
+        ))
+    }
+
+    private func spawnTokenDirectlyOnShelf(kind: AgentKind, cardIndex: Int, at time: Double, highlight: Bool) {
+        let id = nextTokenID; nextTokenID += 1
+        let laneSpread = CGFloat(((id * 37) % 100)) / 100.0
+        let xFrac = max(-0.76, min(0.76, -0.68 + laneSpread * 1.36))
         let yDepth = 0.06 + CGFloat((id * 19) % 10) * 0.011
         bedTokens.append(BedToken(
             id: id,
@@ -496,7 +595,8 @@ final class CoinPusherRenderer {
             cardIndex: cardIndex % 9,
             kind: kind,
             isGoldChip: (id % 4 == 0),
-            highlightUntil: highlight ? time + 2.4 : 0
+            specialKind: .none,
+            highlightUntil: highlight ? time + 2.2 : 0
         ))
     }
 
@@ -511,7 +611,10 @@ final class CoinPusherRenderer {
         let dt = min(0.10, max(0.0, time - (lastSimTime ?? time)))
         lastSimTime = time
 
-        // 1. Spawn new physical tokens from real AI Tool Calls (`state.totalObservedCalls`)
+        // Oscillate the front Moving Lucky Spin Gate (`[🎰 SPIN GATE]`) across `xFrac = -0.58 .. +0.58`!
+        luckyGateXFrac = CGFloat(sin(time * 1.25)) * 0.56
+
+        // 1. Spawn new physical airborne coins from real AI Tool Calls (`state.totalObservedCalls`)
         //    AND continuous token stream while any AI Agent is actively thinking/outputting (`working`)!
         if state.totalObservedCalls < lastObservedCalls {
             lastObservedCalls = state.totalObservedCalls
@@ -527,44 +630,48 @@ final class CoinPusherRenderer {
                     kind: state.lastPulseKind,
                     seq: seq
                 )
-                spawnTokenFromAIInput(kind: state.lastPulseKind, cardIndex: cardIdx, at: time, highlight: true)
-                let bonusId = nextTokenID; nextTokenID += 1
-                bedTokens.append(BedToken(
-                    id: bonusId,
-                    xFrac: max(-0.82, min(0.82, CGFloat(((seq * 53) % 150) - 75) / 100.0)),
-                    yDepth: 0.10 + CGFloat((seq * 11) % 8) * 0.012,
-                    vy: 0, vx: 0,
-                    cardIndex: (cardIdx + 3) % 9,
-                    kind: state.lastPulseKind,
-                    isGoldChip: true,
-                    highlightUntil: time + 1.4
-                ))
+                // Every 6th tool call drops a special prize (`黄金币塔` / `幸运扭蛋球` / `璀璨钻石`)!
+                let special: SpecialItemKind = switch seq % 12 {
+                case 0: .goldTower
+                case 4: .mysteryOrb
+                case 8: .diamondGem
+                default: .none
+                }
+                launchAirborneCoin(kind: state.lastPulseKind, cardIndex: cardIdx, time: time + Double(k) * 0.06,
+                                   fromCannon: false, special: special, isGoldChip: false)
+                launchAirborneCoin(kind: state.lastPulseKind, cardIndex: (cardIdx + 3) % 9, time: time + Double(k) * 0.06 + 0.03,
+                                   fromCannon: false, special: .none, isGoldChip: true)
             }
             lastObservedCalls = state.totalObservedCalls
             lastDropPopupTime = time
             lastDropProject = activeEntry?.project ?? state.lastPulseKind.rawValue
             lastDropTool = state.lastToolCategory.label
             lastDropKind = state.lastPulseKind
-        } else if working && (time - lastWorkingSpawnTime >= 1.35) {
-            // While an AI Agent is actively generating output / running a long command,
-            // drop a physical token every 1.35s so the user clearly sees the AI feeding the pusher!
+        } else if working && (time - lastWorkingSpawnTime >= 1.15) {
+            // While an AI Agent is actively generating output / running a command,
+            // launch a physical coin out of its chute every 1.15s onto the upper shelf!
             lastWorkingSpawnTime = time
             let wKind = activeEntry?.kind ?? state.lastPulseKind
             let cIdx = (nextTokenID + state.energy) % 9
-            spawnTokenFromAIInput(kind: wKind, cardIndex: cIdx, at: time, highlight: true)
+            let special: SpecialItemKind = (nextTokenID % 9 == 0) ? .mysteryOrb : ((nextTokenID % 13 == 0) ? .goldTower : .none)
+            launchAirborneCoin(kind: wKind, cardIndex: cIdx, time: time,
+                               fromCannon: false, special: special, isGoldChip: false)
             lastDropPopupTime = time
             lastDropProject = activeEntry?.project ?? wKind.rawValue
             lastDropTool = activeEntry?.toolSignal?.name.uppercased() ?? "OUTPUT"
             lastDropKind = wKind
         }
 
-        // During `erupting` (20/20 FEVER), also rain bonus coins onto the upper shelf so the pusher triggers a massive avalanche!
+        // 2. During `erupting` (20/20 FEVER), the Right Jackpot 777 Cannon (`(1825, 198)`) blasts a rapid-fire
+        //    barrage of coins & coin towers that arc across the screen and ACTUALLY LAND on the Coin Bed!
         if release {
-            let targetEruptSpawns = Int(state.phaseTime * 5.0)
+            let targetEruptSpawns = Int(state.phaseTime * 9.0)
             if targetEruptSpawns > eruptSpawnIndex {
-                for _ in eruptSpawnIndex..<targetEruptSpawns {
-                    let cIdx = state.stopCardIndices[eruptSpawnIndex % 3]
-                    spawnTokenFromAIInput(kind: state.lastPulseKind, cardIndex: cIdx, at: time, highlight: true)
+                for s in eruptSpawnIndex..<targetEruptSpawns {
+                    let cIdx = state.stopCardIndices[s % 3]
+                    let sp: SpecialItemKind = (s % 7 == 0) ? .goldTower : ((s % 5 == 0) ? .diamondGem : .none)
+                    launchAirborneCoin(kind: state.lastPulseKind, cardIndex: cIdx, time: time,
+                                       fromCannon: true, special: sp, isGoldChip: (s % 3 == 1))
                 }
                 eruptSpawnIndex = targetEruptSpawns
             }
@@ -572,16 +679,43 @@ final class CoinPusherRenderer {
             eruptSpawnIndex = 0
         }
 
+        // 3. Advance Airborne Chute & Cannon Coins: when they reach `u >= 1.0`, they physically insert into `bedTokens`
+        //    at `(shot.targetXFrac, shot.targetYDepth)` and impart a forward landing impulse to nearby coins!
+        var stillAirborne: [AirborneShot] = []
+        for shot in airborneShots {
+            if time - shot.spawnTime >= shot.duration {
+                let landedID = nextTokenID; nextTokenID += 1
+                bedTokens.append(BedToken(
+                    id: landedID,
+                    xFrac: shot.targetXFrac,
+                    yDepth: shot.targetYDepth,
+                    vy: 0, vx: 0,
+                    cardIndex: shot.cardIndex,
+                    kind: shot.kind,
+                    isGoldChip: shot.isGoldChip,
+                    specialKind: shot.specialKind,
+                    highlightUntil: time + 2.0
+                ))
+                // Landing shockwave: coins near the landing spot get nudged forward!
+                for i in bedTokens.indices {
+                    if abs(bedTokens[i].xFrac - shot.targetXFrac) < 0.16 && abs(bedTokens[i].yDepth - shot.targetYDepth) < 0.12 {
+                        bedTokens[i].yDepth += shot.fromCannon ? 0.032 : 0.018
+                    }
+                }
+            } else {
+                stillAirborne.append(shot)
+            }
+        }
+        airborneShots = stillAirborne
+        trayPopups.removeAll { time - $0.spawnTime > $0.duration }
+
         guard !reducedMotion, dt > 0.0001 else { return }
 
-        // 2. Reciprocating Pusher Bar Kinematics:
-        //    STRICTLY tied to AI activity!
-        //    - When AI is working, pulsing, or erupting: the golden pusher bar actively strokes back and forth (`pusherActive = true`),
-        //      shoving the coin bed forward and pushing front-row coins off the cliff!
-        //    - When ALL AI agents are idle/waiting (`!pusherActive`): the pusher bar parks still (zero fake pushing)!
-        let recentPulse = state.pulseAt.values.contains { time - $0 < 1.2 }
+        // 4. Reciprocating Pusher Bar Kinematics:
+        //    Active whenever AI is working, pulsing, erupting, or while airborne coins are landing!
+        let recentPulse = state.pulseAt.values.contains { time - $0 < 1.3 } || !airborneShots.isEmpty || (time < luckySpinUntil)
         let pusherActive = working || recentPulse || release || state.phase == .critical
-        let freq = release ? 5.6 : 3.4
+        let freq = release ? 6.0 : 3.6
         let pusherPhase: CGFloat
         let deltaPush: CGFloat
         if pusherActive {
@@ -590,39 +724,28 @@ final class CoinPusherRenderer {
             deltaPush = max(0.0, pusherPhase - lastPusherPhase)
             lastPusherPhase = pusherPhase
         } else {
-            // Smoothly settle back to parked position (0.15) with zero forward push
             pusherPhase = lastPusherPhase + (0.15 - lastPusherPhase) * min(1.0, CGFloat(dt * 4.0))
             deltaPush = 0.0
             lastPusherPhase = pusherPhase
         }
         let pusherFrontDepth: CGFloat = 0.20 + pusherPhase * (release ? 0.16 : 0.12)
 
-        // 3. Push & Cascade Physics:
-        //    - Coins on the upper shelf (`yDepth < 0.25`) ride forward with the shelf during extension;
-        //      when the shelf retracts (`pusherPhase < lastPusherPhase`), coins near the front edge of the upper shelf
-        //      are scraped off by the back wall and drop onto the lower bed (`yDepth -> 0.28..0.34`)!
-        //    - When the pusher extends (`deltaPush > 0`), its front face (`pusherFrontDepth`) physically shoves
-        //      coins in `0.24..0.42` forward, and that compression wave propagates through the packed heap
-        //      all the way to the front cliff (`yDepth = 1.0`), pushing front-edge coins off the cliff!
-        let crowdFactor = CGFloat(max(0, bedTokens.count - 36)) * 0.006
-        let waveDrive = deltaPush * (release ? 1.35 : (0.62 + crowdFactor))
+        // 5. Push & Cascade Physics across the Coin Bed
+        let crowdFactor = CGFloat(max(0, bedTokens.count - 34)) * 0.0065
+        let waveDrive = deltaPush * (release ? 1.45 : (0.66 + crowdFactor))
 
         for i in bedTokens.indices {
             if bedTokens[i].yDepth < 0.24 {
-                // Riding on the upper reciprocating deck: gradually advances toward the shelf drop-off (`0.25`)
-                bedTokens[i].yDepth += deltaPush * 0.55 + CGFloat(dt) * (working || release ? 0.035 : 0.008)
+                bedTokens[i].yDepth += deltaPush * 0.58 + CGFloat(dt) * (working || release ? 0.042 : 0.008)
             } else if bedTokens[i].yDepth < pusherFrontDepth + 0.06 {
-                // Directly in front of the mechanical pusher face — shoved forward!
-                bedTokens[i].yDepth = max(bedTokens[i].yDepth, pusherFrontDepth + 0.03) + waveDrive * 0.85
+                bedTokens[i].yDepth = max(bedTokens[i].yDepth, pusherFrontDepth + 0.03) + waveDrive * 0.88
             } else {
-                // In the main coin bed (`0.30 .. 1.00`): receives the compression wave transmitted through the coin pile!
-                let transmission: CGFloat = bedTokens[i].yDepth < 0.68 ? 0.68 : 0.54
+                let transmission: CGFloat = bedTokens[i].yDepth < 0.68 ? 0.70 : 0.58
                 bedTokens[i].yDepth += waveDrive * transmission
             }
         }
 
-        // Pairwise longitudinal pressure relaxation: when coins pile up in the same lane (`abs(dx) < 0.13`),
-        // back coins physically shove front coins closer to the cliff edge (`yDepth = 1.0`)!
+        // Pairwise longitudinal pressure relaxation: back coins physically shove front coins toward the cliff edge!
         let count = bedTokens.count
         if count > 1 {
             for i in 0..<count {
@@ -632,96 +755,173 @@ final class CoinPusherRenderer {
                     let dy = bedTokens[j].yDepth - bedTokens[i].yDepth
                     let minSep: CGFloat = 0.058
                     if abs(dy) < minSep {
-                        let overlap = (minSep - abs(dy)) * 0.38
+                        let overlap = (minSep - abs(dy)) * 0.40
                         if bedTokens[i].yDepth < bedTokens[j].yDepth {
-                            bedTokens[j].yDepth += overlap * 0.82
-                            bedTokens[i].yDepth = max(0.06, bedTokens[i].yDepth - overlap * 0.18)
+                            bedTokens[j].yDepth += overlap * 0.84
+                            bedTokens[i].yDepth = max(0.06, bedTokens[i].yDepth - overlap * 0.16)
                         } else {
-                            bedTokens[i].yDepth += overlap * 0.82
-                            bedTokens[j].yDepth = max(0.06, bedTokens[j].yDepth - overlap * 0.18)
+                            bedTokens[i].yDepth += overlap * 0.84
+                            bedTokens[j].yDepth = max(0.06, bedTokens[j].yDepth - overlap * 0.16)
                         }
-                        // Slight lateral jostle so coins settle into natural staggered heaps without jittering
                         let nudge: CGFloat = (dx >= 0 ? 0.003 : -0.003)
-                        bedTokens[j].xFrac = max(-0.84, min(0.84, bedTokens[j].xFrac + nudge))
-                        bedTokens[i].xFrac = max(-0.84, min(0.84, bedTokens[i].xFrac - nudge))
+                        bedTokens[j].xFrac = max(-0.80, min(0.80, bedTokens[j].xFrac + nudge))
+                        bedTokens[i].xFrac = max(-0.80, min(0.80, bedTokens[i].xFrac - nudge))
                     }
                 }
             }
         }
 
-        // 4. Coins crossing `yDepth >= 0.98` tip over the front brass cliff and plummet down with gravity!
+        // 6. Front Cliff Edge (`yDepth >= 0.90`, aligned with the painted brass cliff so coins NEVER clip through the bottom rail!):
+        //    Coins crossing `0.90` tip over the brass cliff (`yDepth -> 1.00`), check if they land in the Moving Lucky Spin Gate (`abs(xFrac - luckyGateXFrac) < 0.18`),
+        //    and trigger special Coin Tower / Mystery Orb / Diamond bonuses!
         var remainingBed: [BedToken] = []
         remainingBed.reserveCapacity(bedTokens.count)
         for var tok in bedTokens {
-            if tok.yDepth >= 0.98 {
-                tok.vy = 0.65 + (release ? 0.45 : 0.15)
-                tok.vx = tok.xFrac * 0.18
+            if tok.yDepth >= 0.90 {
+                tok.yDepth = 1.00
+                tok.vy = 0.78 + (release ? 0.45 : 0.18)
+                tok.vx = tok.xFrac * 0.16
                 fallingTokens.append(tok)
                 droppedTotalCount += 1
+                handleTokenDroppedOffCliff(tok, at: time)
             } else {
                 remainingBed.append(tok)
             }
         }
         bedTokens = remainingBed
 
-        // Keep the bed well-populated (if many coins fell during a big push, replenish back-row base coins)
         if bedTokens.count < 32 {
             let need = 34 - bedTokens.count
             for _ in 0..<need {
-                spawnTokenFromAIInput(kind: state.lastPulseKind, cardIndex: nextTokenID % 9, at: time, highlight: false)
+                spawnTokenDirectlyOnShelf(kind: state.lastPulseKind, cardIndex: nextTokenID % 9, at: time, highlight: false)
             }
-        } else if bedTokens.count > 76 {
-            // If extreme burst, push the frontmost coins over the cliff
+        } else if bedTokens.count > 72 {
             bedTokens.sort { $0.yDepth < $1.yDepth }
-            while bedTokens.count > 76 {
+            while bedTokens.count > 72 {
                 var front = bedTokens.removeLast()
-                front.yDepth = 0.99
-                front.vy = 0.85
-                front.vx = front.xFrac * 0.20
+                front.yDepth = 1.00
+                front.vy = 0.88
+                front.vx = front.xFrac * 0.18
                 fallingTokens.append(front)
                 droppedTotalCount += 1
+                handleTokenDroppedOffCliff(front, at: time)
             }
         }
 
-        // 5. Advance falling cliff coins under gravity (`yDepth` from `0.98` -> `1.48` off the bottom of the screen)
+        // 7. Advance falling cliff coins under gravity (`yDepth` from `1.00` -> `1.38` into the bottom collection tray)
         var activeFalling: [BedToken] = []
         for var f in fallingTokens {
-            f.vy += CGFloat(dt) * 3.8 // gravity acceleration
+            f.vy += CGFloat(dt) * 4.2
             f.yDepth += f.vy * CGFloat(dt)
             f.xFrac += f.vx * CGFloat(dt)
-            if f.yDepth < 1.48 {
+            if f.yDepth < 1.38 {
                 activeFalling.append(f)
             }
         }
         fallingTokens = activeFalling
     }
 
-    private func screenGeometry(for tok: BedToken, pushOffset: CGFloat) -> (center: CGPoint, rx: CGFloat, ry: CGFloat, thickness: CGFloat) {
-        let d = max(0.0, min(1.45, tok.yDepth))
-        // Perspective trapezoid mapping:
-        //   d = 0.00 (back of upper shelf) -> y = 258, halfWidth = 265
-        //   d = 0.25 (upper shelf edge)    -> y = 290, halfWidth = 325
-        //   d = 1.00 (front cliff lip)     -> y = 438, halfWidth = 545
-        //   d > 1.00 (falling over cliff)  -> y = 438 + (d - 1.0) * 180
-        let cy: CGFloat
-        if d < 0.24 {
-            cy = 254.0 + d * 125.0 + pushOffset * 0.65
-        } else if d <= 1.0 {
-            cy = 288.0 + (d - 0.24) / 0.76 * 150.0
+    private func addTrayPopup(x: CGFloat, y: CGFloat, text: String, color: CGColor, time: Double, duration: Double, replaceLowPriority: Bool) {
+        if replaceLowPriority {
+            trayPopups.removeAll { abs($0.x - x) < 150 || $0.text == "+500" }
         } else {
-            cy = 438.0 + (d - 1.0) * 185.0
+            guard !trayPopups.contains(where: { abs($0.x - x) < 135 }) && trayPopups.count < 2 else { return }
         }
-        let clampedD = min(1.05, d)
-        let halfW: CGFloat = 270.0 + clampedD * 278.0
-        let cx: CGFloat = 964.0 + tok.xFrac * halfW
+        if trayPopups.count >= 3 {
+            trayPopups.removeFirst()
+        }
+        trayPopups.append(TrayDropPopup(
+            id: nextTokenID, x: x, y: y,
+            text: text, color: color,
+            spawnTime: time, duration: duration
+        ))
+        nextTokenID += 1
+    }
+
+    private func handleTokenDroppedOffCliff(_ tok: BedToken, at time: Double) {
+        let dropX = 964.0 + tok.xFrac * 515.0
+        let hitLuckyGate = abs(tok.xFrac - luckyGateXFrac) < 0.19
+
+        switch tok.specialKind {
+        case .goldTower:
+            // Golden Coin Tower collapses over the cliff -> +500 GOLD & showers 5 extra falling gold coins!
+            bonusTrayScore += 500
+            addTrayPopup(x: dropX, y: 422, text: "👑 黄金币塔崩塌 +500!", color: popYellow,
+                         time: time, duration: 1.15, replaceLowPriority: true)
+            for k in -2...2 {
+                var extra = tok
+                extra.id = nextTokenID; nextTokenID += 1
+                extra.specialKind = .none
+                extra.isGoldChip = (k % 2 != 0)
+                extra.xFrac = max(-0.80, min(0.80, tok.xFrac + CGFloat(k) * 0.055))
+                extra.yDepth = 1.00 + CGFloat(abs(k)) * 0.03
+                extra.vy = 0.85 + CGFloat(abs(k)) * 0.15
+                fallingTokens.append(extra)
+            }
+
+        case .mysteryOrb:
+            // Mystery Orb pushed off the cliff -> Triggers Backstage Lucky Wheel Spin & Cannon Salvo!
+            bonusTrayScore += 300
+            luckySpinUntil = time + 2.8
+            luckyGateHitUntil = time + 1.4
+            addTrayPopup(x: dropX, y: 422, text: "🔮 扭蛋落袋 · 炮台连射 +300!", color: popCyan,
+                         time: time, duration: 1.20, replaceLowPriority: true)
+            for s in 0..<3 {
+                launchAirborneCoin(kind: tok.kind, cardIndex: (tok.cardIndex + s * 2) % 9,
+                                   time: time + Double(s) * 0.08, fromCannon: true,
+                                   special: s == 1 ? .diamondGem : .none, isGoldChip: false)
+            }
+
+        case .diamondGem:
+            bonusTrayScore += 250
+            addTrayPopup(x: dropX, y: 424, text: "💎 璀璨蓝钻落袋 +250!", color: popCyan,
+                         time: time, duration: 1.05, replaceLowPriority: true)
+
+        case .none:
+            if hitLuckyGate {
+                bonusTrayScore += 150
+                luckyGateHitUntil = time + 0.95
+                luckySpinUntil = max(luckySpinUntil, time + 1.6)
+                addTrayPopup(x: dropX, y: 424, text: "🎰 命中LUCKY兜 +150!", color: popYellow,
+                             time: time, duration: 0.90, replaceLowPriority: false)
+            } else if !tok.isGoldChip {
+                addTrayPopup(x: dropX, y: 426, text: "+50", color: popYellow,
+                             time: time, duration: 0.65, replaceLowPriority: false)
+            }
+        }
+    }
+
+    private func screenPoint(forXFrac xFrac: CGFloat, yDepth d: CGFloat, pushOffset: CGFloat = 0) -> CGPoint {
+        let clamped = max(0.0, min(1.40, d))
+        let cy: CGFloat
+        if clamped < 0.24 {
+            cy = 254.0 + clamped * 120.0 + pushOffset * 0.65
+        } else if clamped < 1.00 {
+            // Maps `0.24 .. 0.90` onto `y = 283 .. 392` so tokens on the bed (even with ry=24, thickness=9, shadow=3)
+            // have `bottomY <= 428`, staying 100% ABOVE the front brass rail (`y = 434..442`) with ZERO clipping!
+            cy = 283.0 + (clamped - 0.24) / 0.66 * 109.0
+        } else {
+            // Once tipping over the cliff (`d >= 1.00`), drops from `y = 430` (in front of the brass rail lip) down to `y = 490`!
+            cy = 430.0 + (clamped - 1.00) * 165.0
+        }
+        let effD = min(1.00, clamped)
+        let halfW: CGFloat = 266.0 + effD * 252.0
+        let cx: CGFloat = 964.0 + xFrac * halfW
+        return CGPoint(x: cx, y: cy)
+    }
+
+    private func screenGeometry(for tok: BedToken, pushOffset: CGFloat) -> (center: CGPoint, rx: CGFloat, ry: CGFloat, thickness: CGFloat) {
+        let d = max(0.0, min(1.40, tok.yDepth))
+        let center = screenPoint(forXFrac: tok.xFrac, yDepth: d, pushOffset: pushOffset)
+        let clampedD = min(1.02, d)
 
         let baseScale: CGFloat = tok.isGoldChip ? 0.66 : 1.0
-        let rx: CGFloat = (28.0 + clampedD * 28.0) * baseScale
-        // When falling over the cliff (`d > 1.0`), coins tilt downward so `ry` foreshortens!
-        let tiltFactor: CGFloat = d > 1.0 ? max(0.32, 1.0 - (d - 1.0) * 1.4) : 1.0
-        let ry: CGFloat = (13.5 + clampedD * 15.0) * baseScale * tiltFactor
-        let thickness: CGFloat = (5.0 + clampedD * 5.8) * (tok.isGoldChip ? 0.78 : 1.0)
-        return (CGPoint(x: cx, y: cy), rx, ry, thickness)
+        let rx: CGFloat = (27.0 + clampedD * 26.0) * baseScale
+        // When falling over the cliff (`d >= 0.98`), coins tilt as they tumble into the front tray!
+        let tiltFactor: CGFloat = d >= 0.98 ? max(0.38, 0.88 - (d - 0.98) * 1.1) : 1.0
+        let ry: CGFloat = (13.0 + clampedD * 14.0) * baseScale * tiltFactor
+        let thickness: CGFloat = (5.0 + clampedD * 5.5) * (tok.isGoldChip ? 0.78 : 1.0)
+        return (center, rx, ry, thickness)
     }
 
     private func drawReciprocatingPusherAndCoinBed(_ ctx: CGContext, state: AgentStageState, motion: AgentStageMotion,
@@ -790,39 +990,186 @@ final class CoinPusherRenderer {
             let isStopWin = (release || state.phase == .cooling) && state.stopCardIndices.contains(tok.cardIndex)
             let isHighlighted = isStopWin || (time < tok.highlightUntil)
             let rimCol = agentColor(tok.kind)
-            if tok.isGoldChip {
-                drawBeveledGoldChip(ctx, center: geom.center, rx: geom.rx, ry: geom.ry,
-                                    thickness: geom.thickness, rimCol: isHighlighted ? popYellow : brassRim)
-            } else {
+
+            switch tok.specialKind {
+            case .goldTower:
+                drawGoldenCoinTower(ctx, baseCenter: geom.center, rx: geom.rx * 0.88, ry: geom.ry * 0.88,
+                                    cardIndex: tok.cardIndex, highlight: isHighlighted || release)
+            case .mysteryOrb:
+                drawMysteryPrizeCapsule(ctx, center: geom.center, radius: geom.rx * 0.68,
+                                        kind: tok.kind, time: time)
+            case .diamondGem:
                 drawHeroineMedallionCoin(ctx, center: geom.center, rx: geom.rx, ry: geom.ry,
                                          thickness: geom.thickness, cardIndex: tok.cardIndex,
                                          rimColor: rimCol, highlight: isHighlighted)
+                drawSparklingDiamondGem(ctx, center: CGPoint(x: geom.center.x, y: geom.center.y - 8),
+                                        size: geom.rx * 0.62, color: popCyan)
+            case .none:
+                if tok.isGoldChip {
+                    drawBeveledGoldChip(ctx, center: geom.center, rx: geom.rx, ry: geom.ry,
+                                        thickness: geom.thickness, rimCol: isHighlighted ? popYellow : brassRim)
+                } else {
+                    drawHeroineMedallionCoin(ctx, center: geom.center, rx: geom.rx, ry: geom.ry,
+                                             thickness: geom.thickness, cardIndex: tok.cardIndex,
+                                             rimColor: rimCol, highlight: isHighlighted)
+                }
             }
         }
     }
 
-    // Drawn AFTER `CoinPusherAsset.foregroundLip` so coins tipping over the front edge visibly cascade OVER the brass cliff!
-    private func drawCliffFallingTokens(_ ctx: CGContext, state: AgentStageState, time: Double, release: Bool) {
-        guard !fallingTokens.isEmpty else { return }
-        let sortedFalling = fallingTokens.sorted { $0.yDepth < $1.yDepth }
-        for tok in sortedFalling {
-            let geom = screenGeometry(for: tok, pushOffset: 0)
-            let rimCol = release ? popYellow : agentColor(tok.kind)
-            // Sparkling drop trail above falling coin
-            line(ctx, geom.center.x, geom.center.y - geom.ry - 14,
-                 geom.center.x, geom.center.y - geom.ry,
-                 popYellow.copy(alpha: 0.85)!, 3.2)
-            circle(ctx, CGPoint(x: geom.center.x, y: geom.center.y - geom.ry - 6), 3.0, comicWhite)
+    /// Renders the Moving Arcade Lucky Spin Catcher Basket (`[🎰 LUCKY SPIN +1500]`) gliding along the front drop cliff (`y = 446`)!
+    private func drawMovingLuckySpinGate(_ ctx: CGContext, time: Double, release: Bool) {
+        let gateX = 964.0 + luckyGateXFrac * 525.0
+        let isHit = (time < luckyGateHitUntil) || release
+        let gateW: CGFloat = 178.0
+        let gateH: CGFloat = 24.0
+        let gateRect = CGRect(x: gateX - gateW * 0.5, y: 448, width: gateW, height: gateH)
 
-            if tok.isGoldChip {
-                drawBeveledGoldChip(ctx, center: geom.center, rx: geom.rx, ry: geom.ry,
-                                    thickness: geom.thickness, rimCol: popYellow)
-            } else {
-                drawHeroineMedallionCoin(ctx, center: geom.center, rx: geom.rx, ry: geom.ry,
-                                         thickness: geom.thickness, cardIndex: tok.cardIndex,
-                                         rimColor: rimCol, highlight: true)
+        // Glowing laser guide rail & upward catcher fins
+        line(ctx, gateRect.minX - 6, 434, gateRect.minX + 4, 468, isHit ? popYellow : popCyan, 3.5)
+        line(ctx, gateRect.maxX + 6, 434, gateRect.maxX - 4, 468, isHit ? popYellow : popCyan, 3.5)
+        circle(ctx, CGPoint(x: gateRect.minX - 4, y: 436), 4.5, isHit ? comicWhite : popYellow)
+        circle(ctx, CGPoint(x: gateRect.maxX + 4, y: 436), 4.5, isHit ? comicWhite : popYellow)
+
+        chamferPlaque(
+            ctx,
+            gateRect,
+            text: isHit ? "🎰 LUCKY HIT! +1500!" : "🎰 LUCKY SPIN 奖励兜",
+            fillCol: isHit ? popYellow : inkBlack,
+            borderCol: isHit ? inkBlack : popCyan,
+            textCol: isHit ? inkBlack : popYellow,
+            size: 10.5
+        )
+    }
+
+    /// Renders physical in-flight coins & prizes launched from the Left Chutes or Right Jackpot 777 Cannon
+    /// as they arc through the air toward their landing coordinates on the Coin Bed!
+    private func drawAirborneChuteAndCannonShots(_ ctx: CGContext, state: AgentStageState, time: Double, release: Bool) {
+        for shot in airborneShots {
+            let age = time - shot.spawnTime
+            guard age >= 0 && age <= shot.duration else { continue }
+            let u = CGFloat(age / shot.duration)
+            let p0 = shot.startPt
+            let p1 = screenPoint(forXFrac: shot.targetXFrac, yDepth: shot.targetYDepth, pushOffset: 0)
+
+            let cx = p0.x + (p1.x - p0.x) * u
+            let cy = p0.y + (p1.y - p0.y) * u - sin(u * .pi) * shot.arcHeight
+            let col = shot.fromCannon ? popYellow : agentColor(shot.kind)
+
+            // Comet trail behind the airborne coin
+            let prevU = max(0, u - 0.14)
+            let tx = p0.x + (p1.x - p0.x) * prevU
+            let ty = p0.y + (p1.y - p0.y) * prevU - sin(prevU * .pi) * shot.arcHeight
+            line(ctx, tx, ty, cx, cy, col.copy(alpha: 0.78)!, shot.fromCannon ? 4.2 : 3.2)
+            circle(ctx, CGPoint(x: (tx + cx) * 0.5, y: (ty + cy) * 0.5), 3.0, comicWhite)
+
+            // Subtle landing target ring on the coin bed when the coin is about to touch down (`u > 0.65`)
+            if u > 0.65 {
+                let ringAlpha = (u - 0.65) / 0.35 * 0.65
+                ring(ctx, p1, 22.0 * (1.15 - u * 0.5), col.copy(alpha: ringAlpha)!, 2.0)
+            }
+
+            switch shot.specialKind {
+            case .goldTower:
+                drawGoldenCoinTower(ctx, baseCenter: CGPoint(x: cx, y: cy), rx: 24, ry: 12,
+                                    cardIndex: shot.cardIndex, highlight: true)
+            case .mysteryOrb:
+                drawMysteryPrizeCapsule(ctx, center: CGPoint(x: cx, y: cy), radius: 18,
+                                        kind: shot.kind, time: time)
+            case .diamondGem:
+                drawSparklingDiamondGem(ctx, center: CGPoint(x: cx, y: cy), size: 20, color: popCyan)
+            case .none:
+                if shot.isGoldChip {
+                    drawBeveledGoldChip(ctx, center: CGPoint(x: cx, y: cy), rx: 20, ry: 12, thickness: 4.5, rimCol: popYellow)
+                } else {
+                    drawHeroineMedallionCoin(ctx, center: CGPoint(x: cx, y: cy), rx: 24, ry: 15, thickness: 5.0,
+                                             cardIndex: shot.cardIndex, rimColor: col, highlight: true)
+                }
             }
         }
+    }
+
+    // Drawn AFTER `CoinPusherAsset.foregroundLip` so coins tipping over the front edge visibly cascade OVER the brass cliff without clipping!
+    private func drawCliffFallingTokens(_ ctx: CGContext, state: AgentStageState, time: Double, release: Bool) {
+        if !fallingTokens.isEmpty {
+            let sortedFalling = fallingTokens.sorted { $0.yDepth < $1.yDepth }
+            for tok in sortedFalling {
+                let geom = screenGeometry(for: tok, pushOffset: 0)
+                let rimCol = release ? popYellow : agentColor(tok.kind)
+                line(ctx, geom.center.x, geom.center.y - geom.ry - 14,
+                     geom.center.x, geom.center.y - geom.ry,
+                     popYellow.copy(alpha: 0.85)!, 3.2)
+                circle(ctx, CGPoint(x: geom.center.x, y: geom.center.y - geom.ry - 6), 3.0, comicWhite)
+
+                if tok.isGoldChip {
+                    drawBeveledGoldChip(ctx, center: geom.center, rx: geom.rx, ry: geom.ry,
+                                        thickness: geom.thickness, rimCol: popYellow)
+                } else {
+                    drawHeroineMedallionCoin(ctx, center: geom.center, rx: geom.rx, ry: geom.ry,
+                                             thickness: geom.thickness, cardIndex: tok.cardIndex,
+                                             rimColor: rimCol, highlight: true)
+                }
+            }
+        }
+
+        // Draw rising score popups (`+500`, `👑 黄金币塔崩塌 +5000!`, `🔮 扭蛋落袋 +3000!`) right above the front collection tray!
+        for pop in trayPopups {
+            let age = time - pop.spawnTime
+            guard age >= 0 && age <= pop.duration else { continue }
+            let u = CGFloat(age / pop.duration)
+            let py = pop.y - u * 34.0
+            let pw: CGFloat = pop.text.count > 6 ? 196.0 : 66.0
+            let ph: CGFloat = 21.0
+            let rect = CGRect(x: max(540, min(1380 - pw, pop.x - pw * 0.5)), y: py - ph * 0.5, width: pw, height: ph)
+            chamferPlaque(ctx, rect, text: pop.text,
+                          fillCol: pop.color, borderCol: inkBlack, textCol: inkBlack, size: 10.2)
+        }
+    }
+
+    /// Renders a tall, iconic 6-Layer Stacked Golden Coin Tower (`黄金币塔`) crowned with a Heroine Medallion & Diamond!
+    private func drawGoldenCoinTower(_ ctx: CGContext, baseCenter c: CGPoint, rx: CGFloat, ry: CGFloat,
+                                     cardIndex: Int, highlight: Bool) {
+        let layers = 6
+        let stepY: CGFloat = 4.6
+        for k in 0..<layers {
+            let ly = c.y - CGFloat(k) * stepY
+            let sway = CGFloat(sin(Double(k) * 0.9)) * 1.2
+            let centerPt = CGPoint(x: c.x + sway, y: ly)
+            if k == layers - 1 {
+                drawHeroineMedallionCoin(ctx, center: centerPt, rx: rx * 1.04, ry: ry * 1.04,
+                                         thickness: 4.8, cardIndex: cardIndex, rimColor: popYellow, highlight: highlight)
+                drawSparklingDiamondGem(ctx, center: CGPoint(x: centerPt.x, y: centerPt.y - ry * 0.75),
+                                        size: rx * 0.52, color: popYellow)
+            } else {
+                drawBeveledGoldChip(ctx, center: centerPt, rx: rx, ry: ry, thickness: 4.5,
+                                    rimCol: (k % 2 == 0) ? popYellow : brassRim)
+            }
+        }
+    }
+
+    /// Renders a glowing Arcade Mystery Gacha Capsule Orb (`幸运扭蛋球`) sitting on the coin bed!
+    private func drawMysteryPrizeCapsule(_ ctx: CGContext, center c: CGPoint, radius r: CGFloat,
+                                         kind: AgentKind, time: Double) {
+        let col = agentColor(kind)
+        // Drop shadow
+        ctx.setFillColor(inkBlack.copy(alpha: 0.75)!)
+        ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r * 0.55 + 4, width: r * 2, height: r * 1.1))
+
+        // Lower golden hemisphere + upper neon glass dome
+        circle(ctx, c, r, inkBlack)
+        circle(ctx, c, r - 2.2, col)
+        ctx.saveGState()
+        ctx.addEllipse(in: CGRect(x: c.x - (r - 2.2), y: c.y - (r - 2.2), width: (r - 2.2) * 2, height: (r - 2.2) * 2))
+        ctx.clip()
+        fill(ctx, CGRect(x: c.x - r, y: c.y, width: r * 2, height: r), radius: 0, color: popYellow)
+        line(ctx, c.x - r, c.y, c.x + r, c.y, inkBlack, 2.6)
+        circle(ctx, CGPoint(x: c.x, y: c.y), 4.5, comicWhite)
+        ring(ctx, CGPoint(x: c.x, y: c.y), 4.5, inkBlack, 1.8)
+        ctx.restoreGState()
+
+        // Specular highlight & star badge
+        circle(ctx, CGPoint(x: c.x - r * 0.34, y: c.y - r * 0.36), r * 0.24, comicWhite.copy(alpha: 0.88)!)
+        ring(ctx, c, r - 1.0, (Int(time * 8) % 2 == 0) ? popYellow : comicWhite, 2.0)
     }
 
     // Draws a thick, cel-shaded 3D-beveled AI Heroine Medallion / Arcade Token with:
@@ -1105,8 +1452,8 @@ final class CoinPusherRenderer {
 
         // 4. Crisp 5-Digit `Total Win` Digital LED Counter (`x: 1620..1860, y: 295..395`)
         //    Slightly rotated (+6.5 deg) to match the perspective angle of the right scoreboard frame!
-        let comboTarget = comboWinScore(for: state.activeCombo)
-        let baseScore = state.eruptions * 15_000 + state.totalObservedCalls * 350 + droppedTotalCount * 500
+        let comboTarget = comboWinScore(for: state.activeCombo) / 10
+        let baseScore = state.eruptions * 3_500 + state.totalObservedCalls * 50 + droppedTotalCount * 50 + bonusTrayScore
         let liveWin: Int
         if release {
             let p = min(1.0, state.phaseTime / 1.7)
@@ -1116,7 +1463,7 @@ final class CoinPusherRenderer {
         } else {
             liveWin = max(1_000, baseScore)
         }
-        let winStr = String(format: "%05d", min(99_999, liveWin))
+        let winStr = String(format: "%05d", 1_000 + (liveWin % 98_999))
 
         ctx.saveGState()
         let ledCenter = CGPoint(x: 1732, y: 344)
@@ -1148,50 +1495,24 @@ final class CoinPusherRenderer {
         ctx.restoreGState()
     }
 
-    // MARK: - 5. Full-Screen Jackpot Coin Fountain ("全屏金币喷泉 / FEVER TIME!") during `erupting`
+    // MARK: - 5. Jackpot Cannon Barrage Beam ("炮台火力全开 / FEVER TIME!") during `erupting`
 
     private func drawFullScreenJackpotCoinFountain(_ ctx: CGContext, state: AgentStageState,
                                                    time: Double, release: Bool) {
-        let elapsed = release ? state.phaseTime : (AgentStageState.eruptionDuration + state.phaseTime)
         let fade = release ? 1.0 : max(0.0, 1.0 - state.phaseTime / AgentStageState.cooldownDuration)
         guard fade > 0.05 else { return }
 
-        // Plasma beam flash from the right cannon muzzle `(1825, 198)` across the stage
+        // Plasma beam flash from the right cannon muzzle `(1825, 198)` onto the coin bed
+        // (The actual erupted coins are spawned as `AirborneShot`s in `updateTokenPhysics` and physically land on the Coin Bed!)
         let muzzle = CGPoint(x: 1825, y: 198)
         if release {
             let beamPath = CGMutablePath()
             beamPath.move(to: muzzle)
-            beamPath.addLine(to: CGPoint(x: 520, y: 80))
-            beamPath.addLine(to: CGPoint(x: 520, y: 310))
+            beamPath.addLine(to: CGPoint(x: 560, y: 245))
+            beamPath.addLine(to: CGPoint(x: 1320, y: 385))
             beamPath.closeSubpath()
-            ctx.setFillColor(popYellow.copy(alpha: 0.14 * fade)!)
+            ctx.setFillColor(popYellow.copy(alpha: 0.16 * fade)!)
             ctx.addPath(beamPath); ctx.fillPath()
-        }
-
-        // 22 parabolic golden jackpot & heroine coins blasting from the cannon muzzle across the 1920×480 screen!
-        let coinCount = 22
-        for i in 0..<coinCount {
-            let cyclePeriod = 1.15
-            let rawT = (elapsed * 1.35 + Double(i) * 0.11).truncatingRemainder(dividingBy: cyclePeriod) / cyclePeriod
-            let u = CGFloat(rawT)
-            // Launch velocity fans across x = 260..1620
-            let targetX = CGFloat(280 + ((i * 173) % 1320))
-            let arcHeight = CGFloat(95 + ((i * 67) % 130))
-            let x = muzzle.x + (targetX - muzzle.x) * u
-            let linearY = muzzle.y + (455.0 - muzzle.y) * u
-            let y = linearY - sin(u * .pi) * arcHeight
-
-            let cardIdx = (i + state.cycle) % 9
-            let rimCol: CGColor = i % 3 == 0 ? popYellow : (i % 3 == 1 ? popPink : popCyan)
-            let rx: CGFloat = CGFloat(18 + (i % 4) * 4)
-            let ry: CGFloat = rx * CGFloat(0.55 + 0.30 * abs(sin(time * 9 + Double(i))))
-
-            // Sparkling comet wake
-            line(ctx, x + 18, y - 10, x, y, popYellow.copy(alpha: 0.70 * fade)!, 3.0)
-            circle(ctx, CGPoint(x: x + 10, y: y - 5), 3.0, comicWhite)
-
-            drawHeroineMedallionCoin(ctx, center: CGPoint(x: x, y: y), rx: rx, ry: ry, thickness: 4.5,
-                                     cardIndex: cardIdx, rimColor: rimCol, highlight: true)
         }
     }
 
