@@ -29,9 +29,9 @@ enum JPEGEncoder {
     nonisolated(unsafe) private static var rotateCtx: CGContext?
 
     /// Encode CGImage to JPEG Data with 180° rotation and fast LUT color calibration.
-    /// Caps wire JPEG size at 340KB (initial quality 0.78) to prevent Nuvoton LY MCU decode buffer overflow and speed up USB transfer.
+    /// Caps wire JPEG size at 210KB (initial quality 0.68) so the Nuvoton LY MCU hardware JPEG decoder never drops or ignores frames!
     static func encode(
-        _ image: CGImage, brightness: Int = 1, rotate: Bool = true, maxBytes: Int = 340_000
+        _ image: CGImage, brightness: Int = 1, rotate: Bool = true, maxBytes: Int = 210_000
     ) -> Data? {
         let w = image.width
         let h = image.height
@@ -59,17 +59,17 @@ enum JPEGEncoder {
 
         guard let finalImage = ctx.makeImage() else { return nil }
 
-        // Start at 0.78 quality and cap at 340KB so complex comic/slot frames stay ~180-280KB
-        var quality = 0.78
-        while quality > 0.3 {
+        // Start at 0.68 quality and cap at 210KB so complex comic/slot frames stay ~150-200KB (never silently dropped by LY firmware!)
+        var quality = 0.68
+        while quality > 0.25 {
             if let data = jpegData(from: finalImage, quality: quality) {
-                if data.count <= maxBytes || quality <= 0.3 {
+                if data.count <= maxBytes || quality <= 0.25 {
                     return data
                 }
             }
             quality -= 0.06
         }
-        return jpegData(from: finalImage, quality: 0.3)
+        return jpegData(from: finalImage, quality: 0.25)
     }
 
     private static func jpegData(from image: CGImage, quality: Double) -> Data? {

@@ -364,7 +364,7 @@ final class DisplayEngine: @unchecked Sendable {
             let high = (currentSet == .systemMonitor) && monitorRenderer.wantsHighFrameRate()
             let frameInterval: Double
             if high || currentSet.isAgent {
-                frameInterval = 1.0 / 24.0
+                frameInterval = 1.0 / 15.0
             } else if currentSet == .systemMonitor {
                 frameInterval = 1.0 / 12.0
             } else {
