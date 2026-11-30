@@ -39,6 +39,11 @@ final class CoinPusherRenderer {
     private var lastPusherPhase: CGFloat = 0
     private var droppedTotalCount: Int = 0
     private var eruptSpawnIndex: Int = 0
+    private var lastWorkingSpawnTime: Double = 0
+    private var lastDropPopupTime: Double = -10
+    private var lastDropProject: String = "FunTR"
+    private var lastDropTool: String = "RUN"
+    private var lastDropKind: AgentKind = .gemini
 
     private let bgDeep     = CGColor(red: 0.040, green: 0.025, blue: 0.085, alpha: 1)
     private let bgMid      = CGColor(red: 0.105, green: 0.055, blue: 0.195, alpha: 1)
@@ -208,59 +213,46 @@ final class CoinPusherRenderer {
             line(ctx, bbox.minX, fluidTopY, bbox.maxX, fluidTopY, comicWhite, 2.5)
 
             // Crackling central plasma lightning spine & falling coins inside the glass tube!
+            // Strictly driven by real AI activity (`working` / `recentPulse` / `release`) — completely calm when all agents are idle!
             if !reducedMotion {
-                let segs = 10
-                var prev = chute.top
-                for s in 1...segs {
-                    let u = CGFloat(s) / CGFloat(segs)
-                    let jitter = (s == segs) ? 0 : CGFloat(sin(time * 24 + Double(s * 3 + cIdx * 7))) * (release ? 11.0 : 6.0)
-                    let cur = CGPoint(
-                        x: chute.top.x + (chute.bot.x - chute.top.x) * u + jitter,
-                        y: chute.top.y + (chute.bot.y - chute.top.y) * u
-                    )
-                    line(ctx, prev.x, prev.y, cur.x, cur.y, release ? popYellow : chute.baseCol, 4.5)
-                    line(ctx, prev.x, prev.y, cur.x, cur.y, comicWhite, 1.8)
-                    prev = cur
-                }
+                let activeChuteKind: AgentKind = (cIdx == 0) ? .claude : .codex
+                let chuteActive = release
+                    || agents.contains(where: { $0.isWorking && (($0.kind == .codex) == (cIdx == 1)) })
+                    || state.pulseAt.values.contains(where: { time - $0 < 1.1 })
+                if chuteActive {
+                    let segs = 10
+                    var prev = chute.top
+                    for s in 1...segs {
+                        let u = CGFloat(s) / CGFloat(segs)
+                        let jitter = (s == segs) ? 0 : CGFloat(sin(time * 24 + Double(s * 3 + cIdx * 7))) * (release ? 11.0 : 6.0)
+                        let cur = CGPoint(
+                            x: chute.top.x + (chute.bot.x - chute.top.x) * u + jitter,
+                            y: chute.top.y + (chute.bot.y - chute.top.y) * u
+                        )
+                        line(ctx, prev.x, prev.y, cur.x, cur.y, release ? popYellow : chute.baseCol, 4.5)
+                        line(ctx, prev.x, prev.y, cur.x, cur.y, comicWhite, 1.8)
+                        prev = cur
+                    }
 
-                // Animated coins tumbling down the glass tube strictly when a tool pulse fires or during eruption!
-                for (pIdx, (id, at)) in state.pulseAt.enumerated() {
-                    let age = time - at
-                    guard age >= 0 && age < 0.65 else { continue }
-                    let kind = agents.first(where: { $0.id == id })?.kind ?? state.lastPulseKind
-                    let targetChute = (kind == .codex) ? 1 : 0
-                    guard targetChute == cIdx else { continue }
-                    let u = CGFloat(age / 0.65)
-                    let cx = chute.top.x + (chute.bot.x - chute.top.x) * u + CGFloat(sin(Double(u) * .pi * 3)) * 7.0
-                    let cy = chute.top.y + (chute.bot.y - chute.top.y) * u
-                    let cCol = agentColor(kind)
-                    line(ctx, cx - 10, cy - 16, cx, cy, cCol.copy(alpha: 0.78)!, 3.0)
-                    circle(ctx, CGPoint(x: cx - 5, y: cy - 9), 2.5, comicWhite)
-                    Self.drawUnifiedArcadeToken(
-                        ctx,
-                        center: CGPoint(x: cx, y: cy),
-                        rx: 15.5,
-                        ry: 13.0,
-                        thickness: 3.5,
-                        cardIndex: (state.totalObservedCalls + pIdx) % 9,
-                        rimColor: cCol,
-                        highlight: true
-                    )
-                }
-                if release {
-                    for k in 0..<3 {
-                        let phase = (time * 2.5 + Double(k) / 3.0 + Double(cIdx) * 0.27).truncatingRemainder(dividingBy: 1.0)
+                    // Stream of tokens tumbling down the active chute while AI is outputting or calling tools!
+                    let streamCount = release ? 3 : 2
+                    for k in 0..<streamCount {
+                        let phase = (time * (release ? 2.5 : 1.65) + Double(k) / Double(streamCount) + Double(cIdx) * 0.31)
+                            .truncatingRemainder(dividingBy: 1.0)
                         let u = CGFloat(phase)
-                        let cx = chute.top.x + (chute.bot.x - chute.top.x) * u
+                        let cx = chute.top.x + (chute.bot.x - chute.top.x) * u + CGFloat(sin(Double(u) * .pi * 3)) * 6.0
                         let cy = chute.top.y + (chute.bot.y - chute.top.y) * u
+                        let cCol = release ? popYellow : agentColor(activeChuteKind)
+                        line(ctx, cx - 10, cy - 16, cx, cy, cCol.copy(alpha: 0.80)!, 3.2)
+                        circle(ctx, CGPoint(x: cx - 5, y: cy - 9), 2.8, comicWhite)
                         Self.drawUnifiedArcadeToken(
                             ctx,
                             center: CGPoint(x: cx, y: cy),
-                            rx: 15.0,
-                            ry: 12.5,
+                            rx: 15.5,
+                            ry: 13.0,
                             thickness: 3.5,
-                            cardIndex: (k * 2 + cIdx * 3 + state.cycle) % 9,
-                            rimColor: popYellow,
+                            cardIndex: (state.totalObservedCalls + k * 2 + cIdx * 3) % 9,
+                            rimColor: cCol,
                             highlight: true
                         )
                     }
@@ -270,35 +262,51 @@ final class CoinPusherRenderer {
         }
     }
 
-    // Chute exit coin drops & pulse bursts (`state.pulseAt`) splashing onto the upper pusher shelf (`x: 390..720, y: 255..310`)
+    // Chute exit coin drops & pulse bursts (`state.pulseAt` or `working`) splashing onto the upper pusher shelf (`x: 390..860, y: 255..310`)
     private func drawChuteExitTumblingCoins(_ ctx: CGContext, state: AgentStageState, agents: [AgentEntry],
                                             time: Double, working: Bool, release: Bool, reducedMotion: Bool) {
         guard !reducedMotion else { return }
 
-        // Explicit tool pulse coins (`state.pulseAt`) shooting out of the twin chute mouths onto the upper shelf!
         let chuteStarts = [CGPoint(x: 472, y: 266), CGPoint(x: 590, y: 260)]
-        let bedTargets  = [CGPoint(x: 735, y: 274), CGPoint(x: 845, y: 272)]
+        let bedTargets  = [CGPoint(x: 745, y: 274), CGPoint(x: 865, y: 272)]
 
+        // 1. Explicit tool pulse coins (`state.pulseAt`) shooting out of the twin chute mouths onto the upper shelf!
         for (idx, (id, at)) in state.pulseAt.enumerated() {
             let age = time - at
-            guard age >= 0 && age < 0.72 else { continue }
-            let p = CGFloat(age / 0.72)
+            guard age >= 0 && age < 0.85 else { continue }
+            let p = CGFloat(age / 0.85)
             let kind = agents.first(where: { $0.id == id })?.kind ?? state.lastPulseKind
             let cIdx = (kind == .codex) ? 1 : 0
             let p0 = chuteStarts[cIdx]
             let p1 = bedTargets[cIdx]
             let cx = p0.x + (p1.x - p0.x) * p
-            let cy = p0.y + (p1.y - p0.y) * p - sin(p * .pi) * 32.0
+            let cy = p0.y + (p1.y - p0.y) * p - sin(p * .pi) * 38.0
             let col = agentColor(kind)
             let cardIdx = (state.totalObservedCalls + idx) % 9
 
             for s in 1...3 {
                 let trailP = max(0, p - CGFloat(s) * 0.08)
                 let tx = p0.x + (p1.x - p0.x) * trailP
-                let ty = p0.y + (p1.y - p0.y) * trailP - sin(trailP * .pi) * 32.0
-                circle(ctx, CGPoint(x: tx, y: ty), CGFloat(8 - s * 2), col.copy(alpha: 0.70)!)
+                let ty = p0.y + (p1.y - p0.y) * trailP - sin(trailP * .pi) * 38.0
+                circle(ctx, CGPoint(x: tx, y: ty), CGFloat(9 - s * 2), col.copy(alpha: 0.78)!)
             }
-            drawHeroineMedallionCoin(ctx, center: CGPoint(x: cx, y: cy), rx: 23, ry: 15, thickness: 5,
+            drawHeroineMedallionCoin(ctx, center: CGPoint(x: cx, y: cy), rx: 24, ry: 16, thickness: 5.5,
+                                     cardIndex: cardIdx, rimColor: col, highlight: true)
+        }
+
+        // 2. While any AI agent is actively outputting (`working`), continuously arc tokens from that agent's chute onto the upper shelf!
+        let workingAgents = agents.filter(\.isWorking)
+        for (wIdx, agent) in workingAgents.prefix(2).enumerated() {
+            let cIdx = (agent.kind == .codex) ? 1 : 0
+            let u = CGFloat((time * 1.45 + Double(wIdx) * 0.48).truncatingRemainder(dividingBy: 1.0))
+            let p0 = chuteStarts[cIdx]
+            let p1 = bedTargets[cIdx]
+            let cx = p0.x + (p1.x - p0.x) * u
+            let cy = p0.y + (p1.y - p0.y) * u - sin(u * .pi) * 30.0
+            let col = agentColor(agent.kind)
+            let cardIdx = (Int(time * 2) + wIdx * 3 + state.totalObservedCalls) % 9
+            line(ctx, p0.x, p0.y, cx, cy, col.copy(alpha: 0.55)!, 2.8)
+            drawHeroineMedallionCoin(ctx, center: CGPoint(x: cx, y: cy), rx: 22, ry: 15, thickness: 5.0,
                                      cardIndex: cardIdx, rimColor: col, highlight: true)
         }
     }
@@ -320,16 +328,15 @@ final class CoinPusherRenderer {
         // Deep neon cavity backing
         fill(ctx, CGRect(x: 810, y: 128, width: 310, height: 108), radius: 0, color: inkBlack)
 
-        // Wheel rotation angle: spins smoothly during charging/working; locks onto the winning heroine at top (-pi/2) during eruption!
+        // Wheel rotation angle: spins ONLY when AI is working/pulsing (`motion.wheelAngle`);
+        // parks still when all AI agents are idle so the user can tell at a glance if AI is outputting!
         let targetCardIdx = state.stopCardIndices[0]
         let baseAngle: Double
         if release || state.phase == .cooling {
             // Lock winning segment `targetCardIdx` right at the top pointer (-pi / 2)
             baseAngle = -.pi / 2.0 - (Double(targetCardIdx) + 0.5) * segAngle
-        } else if reducedMotion {
-            baseAngle = motion.wheelAngle
         } else {
-            baseAngle = motion.wheelAngle * 1.8 + time * (working ? 2.2 : 0.85)
+            baseAngle = motion.wheelAngle * 3.2
         }
 
         // Draw 9 perspective-squashed wedges (1 for each AI Crew Pass heroine!)
@@ -504,10 +511,12 @@ final class CoinPusherRenderer {
         let dt = min(0.10, max(0.0, time - (lastSimTime ?? time)))
         lastSimTime = time
 
-        // 1. Spawn new physical tokens strictly from real AI Tool Inputs (`state.totalObservedCalls`)!
+        // 1. Spawn new physical tokens from real AI Tool Calls (`state.totalObservedCalls`)
+        //    AND continuous token stream while any AI Agent is actively thinking/outputting (`working`)!
         if state.totalObservedCalls < lastObservedCalls {
             lastObservedCalls = state.totalObservedCalls
         }
+        let activeEntry = agents.first(where: \.isWorking) ?? agents.first
         let newCalls = min(6, state.totalObservedCalls - lastObservedCalls)
         if newCalls > 0 {
             for k in 0..<newCalls {
@@ -518,7 +527,6 @@ final class CoinPusherRenderer {
                     kind: state.lastPulseKind,
                     seq: seq
                 )
-                // Each AI tool call drops a flagship Heroine Medallion + a companion Gold Token onto the shelf!
                 spawnTokenFromAIInput(kind: state.lastPulseKind, cardIndex: cardIdx, at: time, highlight: true)
                 let bonusId = nextTokenID; nextTokenID += 1
                 bedTokens.append(BedToken(
@@ -529,10 +537,25 @@ final class CoinPusherRenderer {
                     cardIndex: (cardIdx + 3) % 9,
                     kind: state.lastPulseKind,
                     isGoldChip: true,
-                    highlightUntil: time + 1.2
+                    highlightUntil: time + 1.4
                 ))
             }
             lastObservedCalls = state.totalObservedCalls
+            lastDropPopupTime = time
+            lastDropProject = activeEntry?.project ?? state.lastPulseKind.rawValue
+            lastDropTool = state.lastToolCategory.label
+            lastDropKind = state.lastPulseKind
+        } else if working && (time - lastWorkingSpawnTime >= 1.35) {
+            // While an AI Agent is actively generating output / running a long command,
+            // drop a physical token every 1.35s so the user clearly sees the AI feeding the pusher!
+            lastWorkingSpawnTime = time
+            let wKind = activeEntry?.kind ?? state.lastPulseKind
+            let cIdx = (nextTokenID + state.energy) % 9
+            spawnTokenFromAIInput(kind: wKind, cardIndex: cIdx, at: time, highlight: true)
+            lastDropPopupTime = time
+            lastDropProject = activeEntry?.project ?? wKind.rawValue
+            lastDropTool = activeEntry?.toolSignal?.name.uppercased() ?? "OUTPUT"
+            lastDropKind = wKind
         }
 
         // During `erupting` (20/20 FEVER), also rain bonus coins onto the upper shelf so the pusher triggers a massive avalanche!
@@ -552,13 +575,26 @@ final class CoinPusherRenderer {
         guard !reducedMotion, dt > 0.0001 else { return }
 
         // 2. Reciprocating Pusher Bar Kinematics:
-        //    `pusherPhase` oscillates in 0.0 (retracted) .. 1.0 (fully extended forward).
-        //    The pusher bar face sits at `pusherFrontDepth = 0.20 + pusherPhase * 0.13`.
-        let freq = release ? 5.6 : (working ? 3.2 : 2.0)
-        let rawSin = sin(time * freq)
-        let pusherPhase = CGFloat((rawSin + 1.0) * 0.5)
-        let deltaPush = max(0.0, pusherPhase - lastPusherPhase)
-        lastPusherPhase = pusherPhase
+        //    STRICTLY tied to AI activity!
+        //    - When AI is working, pulsing, or erupting: the golden pusher bar actively strokes back and forth (`pusherActive = true`),
+        //      shoving the coin bed forward and pushing front-row coins off the cliff!
+        //    - When ALL AI agents are idle/waiting (`!pusherActive`): the pusher bar parks still (zero fake pushing)!
+        let recentPulse = state.pulseAt.values.contains { time - $0 < 1.2 }
+        let pusherActive = working || recentPulse || release || state.phase == .critical
+        let freq = release ? 5.6 : 3.4
+        let pusherPhase: CGFloat
+        let deltaPush: CGFloat
+        if pusherActive {
+            let rawSin = sin(time * freq)
+            pusherPhase = CGFloat((rawSin + 1.0) * 0.5)
+            deltaPush = max(0.0, pusherPhase - lastPusherPhase)
+            lastPusherPhase = pusherPhase
+        } else {
+            // Smoothly settle back to parked position (0.15) with zero forward push
+            pusherPhase = lastPusherPhase + (0.15 - lastPusherPhase) * min(1.0, CGFloat(dt * 4.0))
+            deltaPush = 0.0
+            lastPusherPhase = pusherPhase
+        }
         let pusherFrontDepth: CGFloat = 0.20 + pusherPhase * (release ? 0.16 : 0.12)
 
         // 3. Push & Cascade Physics:
@@ -691,9 +727,7 @@ final class CoinPusherRenderer {
     private func drawReciprocatingPusherAndCoinBed(_ ctx: CGContext, state: AgentStageState, motion: AgentStageMotion,
                                                    time: Double, working: Bool, pressure: Double,
                                                    release: Bool, reducedMotion: Bool) {
-        let freq = release ? 5.6 : (working ? 3.2 : 2.0)
-        let rawWave = reducedMotion ? 0.0 : sin(time * freq)
-        let pushOffset = CGFloat((rawWave + 1.0) * 0.5) * (release ? 24.0 : 16.0)
+        let pushOffset = lastPusherPhase * (release ? 24.0 : 16.0)
 
         // -----------------------------------------------------------------------------------------
         // A. Heavy Golden Mechanical Pusher Shelf Bar (`x: 685..1245, y: 256..298 + pushOffset`)
@@ -725,6 +759,7 @@ final class CoinPusherRenderer {
         let cellCount = 9
         let cellW: CGFloat = 48.0
         let cellGap: CGFloat = (frontFace.width - 28.0 - CGFloat(cellCount) * cellW) / CGFloat(cellCount - 1)
+        let recentPulse = state.pulseAt.values.contains { time - $0 < 1.2 }
         for c in 0..<cellCount {
             let cx = frontFace.minX + 14.0 + CGFloat(c) * (cellW + cellGap)
             let cellRect = CGRect(x: cx, y: frontFace.minY + 3.5, width: cellW, height: shelfThickness - 7.0)
@@ -732,7 +767,7 @@ final class CoinPusherRenderer {
             let bCol = CGColor(red: card.brandColor.r, green: card.brandColor.g, blue: card.brandColor.b, alpha: 1)
             let active = (release || state.phase == .cooling)
                 ? state.stopCardIndices.contains(c)
-                : ((Int(time * 6) + c) % 3 == 0)
+                : ((working || recentPulse) && ((Int(time * 8) + c) % 3 == 0))
             fill(ctx, cellRect, radius: 2.5, color: active ? (release ? popYellow : bCol) : panelDark)
             stroke(ctx, cellRect, radius: 2.5, color: inkBlack, width: 1.6)
         }
@@ -1198,20 +1233,59 @@ final class CoinPusherRenderer {
                       borderCol: (release || recentCall) ? popYellow : popCyan,
                       textCol: (release || recentCall) ? popYellow : comicWhite, size: 11.5)
 
-        // 3. Center Stage Combo / Fever Roulette Banner right below the backstage wheel (`x: 744, y: 234, w: 440, h: 28`)
-        let wheelBanner = CGRect(x: 744, y: 234, width: 440, height: 28)
+        // 3. Center Stage Live AI Output & Pusher Status Banner right above the pusher bar (`x: 714, y: 232, w: 500, h: 30`)
+        let wheelBanner = CGRect(x: 714, y: 232, width: 500, height: 30)
+        let workingAgents = agents.filter(\.isWorking)
+        let waitingAgents = agents.filter { $0.waiting || $0.waitingFor != nil }
+        let popupAge = time - lastDropPopupTime
         let wheelText: String
+        let bannerFill: CGColor
+        let bannerBorder: CGColor
+        let bannerTextCol: CGColor
+
         if showCombo {
-            wheelText = "★ \(combo.badge) · \(combo.multiplier) ★"
+            wheelText = "★ \(combo.badge) · \(combo.multiplier) · 狂热推币中 ★"
+            bannerFill = popYellow
+            bannerBorder = inkBlack
+            bannerTextCol = inkBlack
+        } else if let active = workingAgents.first {
+            let proj = (active.project ?? active.kind.rawValue).prefix(14)
+            let toolStr = active.toolSignal?.name.prefix(12) ?? (active.stepText?.prefix(12) ?? "思考输出中")
+            wheelText = "🟢 [\(active.kind.rawValue)·\(proj)] 正在输出: \(toolStr) ▸ 持续投币推进中!"
+            bannerFill = agentColor(active.kind)
+            bannerBorder = comicWhite
+            bannerTextCol = inkBlack
+        } else if popupAge >= 0 && popupAge < 1.8 {
+            wheelText = "🪙 [\(lastDropKind.rawValue)·\(lastDropProject.prefix(12))] 刚投币 [\(lastDropTool.prefix(10))] · +1 COIN!"
+            bannerFill = popYellow
+            bannerBorder = inkBlack
+            bannerTextCol = inkBlack
+        } else if let wait = waitingAgents.first {
+            let proj = (wait.project ?? wait.kind.rawValue).prefix(14)
+            wheelText = "⏸ [\(wait.kind.rawValue)·\(proj)] 本轮输出完成 · 推板待机中 (等你输入)"
+            bannerFill = inkBlack
+            bannerBorder = popYellow
+            bannerTextCol = popYellow
         } else {
-            let cards = state.stopCardIndices.map { CrewPassAsset.card(at: $0).code }.joined(separator: "·")
-            wheelText = "★ FEVER WHEEL · 9 HEROINES [\(cards)] ★"
+            wheelText = "⚪ 当前无 AI 正在输出 · 推币杆已停机待命 (台面 \(bedTokens.count) 枚)"
+            bannerFill = inkBlack
+            bannerBorder = brassGold
+            bannerTextCol = comicWhite
         }
         chamferPlaque(ctx, wheelBanner,
                       text: wheelText,
-                      fillCol: showCombo ? popYellow : inkBlack,
-                      borderCol: showCombo ? inkBlack : popCyan,
-                      textCol: showCombo ? inkBlack : popYellow, size: 12.5)
+                      fillCol: bannerFill,
+                      borderCol: bannerBorder,
+                      textCol: bannerTextCol, size: 12.0)
+
+        // Floating "+1 COIN" pop-up badge right above the upper shelf when a coin just dropped!
+        if popupAge >= 0 && popupAge < 1.15 {
+            let floatY = CGFloat(202.0 - popupAge * 18.0)
+            let popRect = CGRect(x: 844, y: floatY, width: 240, height: 24)
+            chamferPlaque(ctx, popRect,
+                          text: "🪙 +\(lastDropTool.prefix(10)) 投币入台!",
+                          fillCol: popYellow, borderCol: inkBlack, textCol: inkBlack, size: 11.5)
+        }
 
         // 4. Right Plasma Cannon Status Plaque (`x: 1384, y: 12, w: 336, h: 32`)
         let cannonStr = release
