@@ -26,6 +26,8 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     case clawCrane = "街机抓娃娃机"
     case rhythmTaiko = "音游太鼓机"
     case gachaCapsule = "赛博扭蛋机"
+    case arknightsModules = "方舟模组画廊"
+    case arknightsMedals = "方舟蚀刻章墙"
 
     var id: String { rawValue }
     var isAgent: Bool { self != .systemMonitor }
@@ -42,6 +44,8 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
         case .clawCrane: "claw"
         case .rhythmTaiko: "rhythm"
         case .gachaCapsule: "gacha"
+        case .arknightsModules: "modules"
+        case .arknightsMedals: "medals"
         }
     }
 
@@ -395,7 +399,8 @@ final class DisplayEngine: @unchecked Sendable {
                 switch set {
                 case .systemMonitor, .wastelandReels, .comicSlots, .arcadeRoulette,
                      .fighterArena, .cyberBartender, .coinPusher, .oceanFishing,
-                     .clawCrane, .rhythmTaiko, .gachaCapsule:
+                     .clawCrane, .rhythmTaiko, .gachaCapsule, .arknightsModules,
+                     .arknightsMedals:
                     if let image = monitorRenderer.render(displaySet: set) {
                         jpeg = JPEGEncoder.encode(image, brightness: bright, rotate: rotate)
                     } else {

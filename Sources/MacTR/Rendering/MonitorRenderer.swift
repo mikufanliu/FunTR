@@ -24,6 +24,8 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     private let clawCrane = ClawCraneRenderer()
     private let rhythmTaiko = RhythmTaikoRenderer()
     private let gachaCapsule = GachaCapsuleRenderer()
+    private let arknightsModules = ArknightsModuleRenderer()
+    private let arknightsMedals = ArknightsMedalRenderer()
     private var stageScene = AgentStageScene()
     private let stageBegan = Date.timeIntervalSinceReferenceDate
     var stageDemoTime: TimeInterval?
@@ -501,6 +503,10 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
             rhythmTaiko.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else if set == .gachaCapsule {
             gachaCapsule.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
+        } else if set == .arknightsModules {
+            arknightsModules.draw(ctx, time: time, reducedMotion: reduced)
+        } else if set == .arknightsMedals {
+            arknightsMedals.draw(ctx, time: time, reducedMotion: reduced)
         } else if set.isAgent {
             agentStage.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else {

@@ -138,7 +138,8 @@ final class AgentIntegrationTests: XCTestCase {
         XCTAssertEqual(DisplaySet.allCases, [
             .systemMonitor, .wastelandReels, .comicSlots, .arcadeRoulette,
             .fighterArena, .cyberBartender, .coinPusher, .oceanFishing,
-            .clawCrane, .rhythmTaiko, .gachaCapsule
+            .clawCrane, .rhythmTaiko, .gachaCapsule, .arknightsModules,
+            .arknightsMedals
         ])
         for name in ["Agent Engine · 机械工作台", "旧压力核心", "机械大转盘"] {
             XCTAssertEqual(DisplaySet.restored(name), .wastelandReels)

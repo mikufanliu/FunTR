@@ -15,6 +15,10 @@ struct SettingsView: View {
     // in its own drag-and-drop window (LayoutEditorView), not here.
     @State private var wallpapers = WallpaperSource()
     @State private var wallpaperNames: [String] = []
+    @State private var enabledModules: Set<String> = ArknightsModuleRenderer.enabledModuleIDs
+    @State private var moduleScrollSpeed: Double = ArknightsModuleRenderer.scrollSpeedPtsPerSec
+    @State private var medalBoardMode: ArknightsMedalRenderer.BoardMode = ArknightsMedalRenderer.boardMode
+    @State private var enabledMedals: Set<String> = ArknightsMedalRenderer.enabledMedalIDs
 
     var body: some View {
         TabView {
@@ -84,6 +88,94 @@ struct SettingsView: View {
                 }
                 .onChange(of: state.currentSet) {
                     state.applySettings()
+                }
+            }
+
+            if state.currentSet == .arknightsModules {
+                Section("方舟模组画廊设置 (独立副屏展示)") {
+                    HStack {
+                        Text("滑动速度")
+                        Slider(value: $moduleScrollSpeed, in: 0...120, step: 6)
+                            .onChange(of: moduleScrollSpeed) { _, newVal in
+                                ArknightsModuleRenderer.scrollSpeedPtsPerSec = newVal
+                            }
+                        Text(moduleScrollSpeed == 0 ? "静止" : "\(Int(moduleScrollSpeed)) px/s")
+                            .monospacedDigit()
+                            .frame(width: 64, alignment: .trailing)
+                    }
+                    HStack {
+                        Button("全选 16 个模组") {
+                            enabledModules = Set(ArknightsModuleAsset.modules.map(\.id))
+                            ArknightsModuleRenderer.enabledModuleIDs = enabledModules
+                        }
+                        Button("只看前 4 个 (固定一屏)") {
+                            enabledModules = Set(ArknightsModuleAsset.modules.prefix(4).map(\.id))
+                            ArknightsModuleRenderer.enabledModuleIDs = enabledModules
+                        }
+                    }
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                        ForEach(ArknightsModuleAsset.modules) { item in
+                            Toggle(isOn: Binding(
+                                get: { enabledModules.contains(item.id) },
+                                set: { isOn in
+                                    if isOn {
+                                        enabledModules.insert(item.id)
+                                    } else if enabledModules.count > 1 {
+                                        enabledModules.remove(item.id)
+                                    }
+                                    ArknightsModuleRenderer.enabledModuleIDs = enabledModules
+                                }
+                            )) {
+                                Text("\(item.operatorName) · \(item.moduleName)")
+                                    .font(.caption)
+                                    .lineLimit(1)
+                            }
+                            .toggleStyle(.checkbox)
+                        }
+                    }
+                }
+            }
+
+            if state.currentSet == .arknightsMedals {
+                Section("方舟蚀刻章陈列墙设置 (自定义满屏摆放)") {
+                    Picker("展板布局", selection: $medalBoardMode) {
+                        ForEach(ArknightsMedalRenderer.BoardMode.allCases) { m in
+                            Text(m.rawValue).tag(m)
+                        }
+                    }
+                    .onChange(of: medalBoardMode) { _, newVal in
+                        ArknightsMedalRenderer.boardMode = newVal
+                    }
+                    HStack {
+                        Button("全选 24 枚蚀刻章") {
+                            enabledMedals = Set(ArknightsMedalAsset.medals.map(\.id))
+                            ArknightsMedalRenderer.enabledMedalIDs = enabledMedals
+                        }
+                        Button("只看核心大章与镀层章") {
+                            enabledMedals = Set(ArknightsMedalAsset.medals.filter { $0.tier == .large || $0.isTrimmed }.map(\.id))
+                            ArknightsMedalRenderer.enabledMedalIDs = enabledMedals
+                        }
+                    }
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                        ForEach(ArknightsMedalAsset.medals) { medal in
+                            Toggle(isOn: Binding(
+                                get: { enabledMedals.contains(medal.id) },
+                                set: { isOn in
+                                    if isOn {
+                                        enabledMedals.insert(medal.id)
+                                    } else if enabledMedals.count > 1 {
+                                        enabledMedals.remove(medal.id)
+                                    }
+                                    ArknightsMedalRenderer.enabledMedalIDs = enabledMedals
+                                }
+                            )) {
+                                Text(medal.name)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                            }
+                            .toggleStyle(.checkbox)
+                        }
+                    }
                 }
             }
 
