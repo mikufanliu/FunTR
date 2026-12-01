@@ -185,18 +185,14 @@ final class ArknightsModuleRenderer {
         let equipDrawRect = CGRect(x: rect.minX + 14, y: rect.minY - 6 + floatY, width: 356, height: 356)
         drawCGImage(ctx, item.equipImage, in: equipDrawRect)
 
-        // Top-Right Frosted Grey Module Type Badge (`CSR X`, `TAC Δ`, `DEC X`, `GUA Y`)
-        let badgeRect = CGRect(x: rect.maxX - 88, y: rect.minY + 16, width: 72, height: 70)
+        // Top-Right Frosted Grey Module Type Badge (`CSR X`, `TAC Δ`, `DEC X`, `GUA Y` — real PRTS `uniequip_direction` icon)
+        let badgeRect = CGRect(x: rect.maxX - 88, y: rect.minY + 16, width: 72, height: 66)
         let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
         ctx.setFillColor(CGColor(red: 0.645, green: 0.659, blue: 0.678, alpha: 0.92))
         ctx.addPath(badgePath)
         ctx.fillPath()
-
-        drawModuleTypeEmblem(ctx, center: CGPoint(x: badgeRect.midX, y: badgeRect.minY + 26), accentCol: accentCol)
-        let codeLabel = "\(item.typeCode) \(item.typeStage)"
-        Draw.centeredText(ctx, codeLabel, cx: Int(badgeRect.midX), y: Int(badgeRect.minY + 46),
-                          font: .systemFont(ofSize: 14.5, weight: .bold),
-                          color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.98))
+        let dirImgRect = CGRect(x: badgeRect.minX + 2, y: badgeRect.minY + 8, width: 68, height: 50)
+        drawCGImage(ctx, item.directionBadgeImage, in: dirImgRect)
 
         // Bottom Pure White Info Bar (`y: rect.minY + 348 .. rect.maxY`, height = 88)
         let bottomRect = CGRect(x: rect.minX, y: rect.minY + upperH, width: rect.width, height: rect.height - upperH)
@@ -210,13 +206,13 @@ final class ArknightsModuleRenderer {
                   color: CGColor(red: 0.875, green: 0.886, blue: 0.902, alpha: 1.0),
                   width: 1.0)
 
-        // Bottom-Left Dark Charcoal Profession Square + Sub-Branch Glyph
+        // Bottom-Left Dark Charcoal Profession Square + Authentic PRTS Profession Icon & Sub-Profession Branch Icon
         let profRect = CGRect(x: rect.minX + 18, y: bottomRect.minY + 17, width: 54, height: 54)
         ctx.setFillColor(CGColor(red: 0.165, green: 0.173, blue: 0.188, alpha: 1.0))
         ctx.fill(profRect)
-        drawProfessionIcon(ctx, profession: item.profession, in: profRect)
+        drawCGImage(ctx, item.professionImage, in: profRect.insetBy(dx: 5, dy: 5))
 
-        // Vertical separator between profession icon and sub-branch glyph
+        // Vertical separator between profession icon and sub-branch icon
         let sepX = profRect.maxX + 16
         Draw.line(ctx,
                   from: CGPoint(x: sepX, y: profRect.minY + 8),
@@ -224,7 +220,8 @@ final class ArknightsModuleRenderer {
                   color: CGColor(red: 0.72, green: 0.74, blue: 0.77, alpha: 1.0),
                   width: 2.0)
 
-        drawSubBranchGlyph(ctx, center: CGPoint(x: sepX + 30, y: profRect.midY), typeCode: item.typeCode)
+        let subProfRect = CGRect(x: sepX + 10, y: bottomRect.minY + 20, width: 48, height: 48)
+        drawCGImage(ctx, item.subProfessionImage, in: subProfRect)
 
         // Bottom-Right Module Title & Colored Square + Operator Name
         let titleFont = NSFont.systemFont(ofSize: 20.0, weight: .bold)
@@ -290,96 +287,6 @@ final class ArknightsModuleRenderer {
         ctx.setStrokeColor(CGColor(red: 0.82, green: 0.84, blue: 0.87, alpha: 0.9))
         ctx.setLineWidth(1.2)
         ctx.addPath(cardPath)
-        ctx.strokePath()
-    }
-
-    // MARK: - Vector Arknights Profession & Module Icons
-
-    private func drawModuleTypeEmblem(_ ctx: CGContext, center: CGPoint, accentCol: CGColor) {
-        let white = CGColor(red: 1, green: 1, blue: 1, alpha: 0.95)
-        Draw.line(ctx, from: CGPoint(x: center.x - 19, y: center.y), to: CGPoint(x: center.x + 19, y: center.y), color: white, width: 1.8)
-        Draw.line(ctx, from: CGPoint(x: center.x, y: center.y - 14), to: CGPoint(x: center.x, y: center.y + 14), color: white, width: 1.8)
-
-        let p = CGMutablePath()
-        p.move(to: CGPoint(x: center.x, y: center.y - 12))
-        p.addLine(to: CGPoint(x: center.x + 12, y: center.y))
-        p.addLine(to: CGPoint(x: center.x, y: center.y + 12))
-        p.addLine(to: CGPoint(x: center.x - 12, y: center.y))
-        p.closeSubpath()
-        ctx.setStrokeColor(white)
-        ctx.setLineWidth(2.0)
-        ctx.addPath(p)
-        ctx.strokePath()
-
-        ctx.setFillColor(accentCol)
-        ctx.fillEllipse(in: CGRect(x: center.x - 4.5, y: center.y - 4.5, width: 9.0, height: 9.0))
-    }
-
-    private func drawProfessionIcon(_ ctx: CGContext, profession: String, in rect: CGRect) {
-        let white = CGColor(red: 1, green: 1, blue: 1, alpha: 0.96)
-        let cx = rect.midX
-        let cy = rect.midY
-        switch profession {
-        case "PIONEER", "WARRIOR":
-            Draw.line(ctx, from: CGPoint(x: cx - 15, y: cy + 15), to: CGPoint(x: cx + 15, y: cy - 15), color: white, width: 3.8)
-            Draw.line(ctx, from: CGPoint(x: cx - 16, y: cy + 3), to: CGPoint(x: cx + 3, y: cy - 16), color: white, width: 2.8)
-            Draw.line(ctx, from: CGPoint(x: cx - 3, y: cy + 16), to: CGPoint(x: cx + 16, y: cy - 3), color: white, width: 2.8)
-        case "TANK":
-            let shield = CGMutablePath()
-            shield.move(to: CGPoint(x: cx, y: cy - 16))
-            shield.addLine(to: CGPoint(x: cx + 14, y: cy - 10))
-            shield.addLine(to: CGPoint(x: cx + 11, y: cy + 8))
-            shield.addLine(to: CGPoint(x: cx, y: cy + 17))
-            shield.addLine(to: CGPoint(x: cx - 11, y: cy + 8))
-            shield.addLine(to: CGPoint(x: cx - 14, y: cy - 10))
-            shield.closeSubpath()
-            ctx.setStrokeColor(white)
-            ctx.setLineWidth(3.0)
-            ctx.addPath(shield)
-            ctx.strokePath()
-        case "SUPPORT", "CASTER":
-            let hex = CGMutablePath()
-            for i in 0..<6 {
-                let a = Double(i) * .pi / 3.0
-                let pt = CGPoint(x: cx + CGFloat(sin(a)) * 15.0, y: cy - CGFloat(cos(a)) * 15.0)
-                if i == 0 {
-                    hex.move(to: pt)
-                } else {
-                    hex.addLine(to: pt)
-                }
-            }
-            hex.closeSubpath()
-            ctx.setStrokeColor(white)
-            ctx.setLineWidth(2.8)
-            ctx.addPath(hex)
-            ctx.strokePath()
-            ctx.setFillColor(white)
-            ctx.fillEllipse(in: CGRect(x: cx - 4, y: cy - 4, width: 8, height: 8))
-        case "MEDIC":
-            Draw.line(ctx, from: CGPoint(x: cx - 14, y: cy), to: CGPoint(x: cx + 14, y: cy), color: white, width: 5.0)
-            Draw.line(ctx, from: CGPoint(x: cx, y: cy - 14), to: CGPoint(x: cx, y: cy + 14), color: white, width: 5.0)
-        default:
-            ctx.setStrokeColor(white)
-            ctx.setLineWidth(2.8)
-            ctx.stroke(rect.insetBy(dx: 12, dy: 12))
-            Draw.line(ctx, from: CGPoint(x: cx - 16, y: cy), to: CGPoint(x: cx + 16, y: cy), color: white, width: 2.5)
-        }
-    }
-
-    private func drawSubBranchGlyph(_ ctx: CGContext, center: CGPoint, typeCode: String) {
-        let dark = CGColor(red: 0.18, green: 0.19, blue: 0.21, alpha: 0.95)
-        Draw.line(ctx, from: CGPoint(x: center.x - 16, y: center.y), to: CGPoint(x: center.x + 16, y: center.y), color: dark, width: 2.0)
-        Draw.line(ctx, from: CGPoint(x: center.x, y: center.y - 16), to: CGPoint(x: center.x, y: center.y + 16), color: dark, width: 2.0)
-
-        let d = CGMutablePath()
-        d.move(to: CGPoint(x: center.x, y: center.y - 10))
-        d.addLine(to: CGPoint(x: center.x + 10, y: center.y))
-        d.addLine(to: CGPoint(x: center.x, y: center.y + 10))
-        d.addLine(to: CGPoint(x: center.x - 10, y: center.y))
-        d.closeSubpath()
-        ctx.setStrokeColor(dark)
-        ctx.setLineWidth(2.2)
-        ctx.addPath(d)
         ctx.strokePath()
     }
 
