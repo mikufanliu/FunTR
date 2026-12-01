@@ -19,6 +19,7 @@ struct SettingsView: View {
     @State private var moduleScrollSpeed: Double = ArknightsModuleRenderer.scrollSpeedPtsPerSec
     @State private var medalBoardMode: ArknightsMedalRenderer.BoardMode = ArknightsMedalRenderer.boardMode
     @State private var enabledMedals: Set<String> = ArknightsMedalRenderer.enabledMedalIDs
+    @State private var medalScrollSpeed: Double = ArknightsMedalRenderer.scrollSpeedPtsPerSec
 
     var body: some View {
         TabView {
@@ -104,35 +105,38 @@ struct SettingsView: View {
                             .frame(width: 64, alignment: .trailing)
                     }
                     HStack {
-                        Button("全选 16 个模组") {
+                        Button("全选 \(ArknightsModuleAsset.modules.count) 个六星模组") {
                             enabledModules = Set(ArknightsModuleAsset.modules.map(\.id))
                             ArknightsModuleRenderer.enabledModuleIDs = enabledModules
                         }
-                        Button("只看前 4 个 (固定一屏)") {
-                            enabledModules = Set(ArknightsModuleAsset.modules.prefix(4).map(\.id))
+                        Button("只看前 8 个") {
+                            enabledModules = Set(ArknightsModuleAsset.modules.prefix(8).map(\.id))
                             ArknightsModuleRenderer.enabledModuleIDs = enabledModules
                         }
                     }
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
-                        ForEach(ArknightsModuleAsset.modules) { item in
-                            Toggle(isOn: Binding(
-                                get: { enabledModules.contains(item.id) },
-                                set: { isOn in
-                                    if isOn {
-                                        enabledModules.insert(item.id)
-                                    } else if enabledModules.count > 1 {
-                                        enabledModules.remove(item.id)
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                            ForEach(ArknightsModuleAsset.modules) { item in
+                                Toggle(isOn: Binding(
+                                    get: { enabledModules.contains(item.id) },
+                                    set: { isOn in
+                                        if isOn {
+                                            enabledModules.insert(item.id)
+                                        } else if enabledModules.count > 1 {
+                                            enabledModules.remove(item.id)
+                                        }
+                                        ArknightsModuleRenderer.enabledModuleIDs = enabledModules
                                     }
-                                    ArknightsModuleRenderer.enabledModuleIDs = enabledModules
+                                )) {
+                                    Text("\(item.operatorName) · \(item.moduleName)")
+                                        .font(.caption)
+                                        .lineLimit(1)
                                 }
-                            )) {
-                                Text("\(item.operatorName) · \(item.moduleName)")
-                                    .font(.caption)
-                                    .lineLimit(1)
+                                .toggleStyle(.checkbox)
                             }
-                            .toggleStyle(.checkbox)
                         }
                     }
+                    .frame(height: 150)
                 }
             }
 
@@ -147,7 +151,17 @@ struct SettingsView: View {
                         ArknightsMedalRenderer.boardMode = newVal
                     }
                     HStack {
-                        Button("全选 24 枚蚀刻章") {
+                        Text("滚动速度")
+                        Slider(value: $medalScrollSpeed, in: 0...120, step: 6)
+                            .onChange(of: medalScrollSpeed) { _, newVal in
+                                ArknightsMedalRenderer.scrollSpeedPtsPerSec = newVal
+                            }
+                        Text(medalScrollSpeed == 0 ? "静止" : "\(Int(medalScrollSpeed)) px/s")
+                            .monospacedDigit()
+                            .frame(width: 64, alignment: .trailing)
+                    }
+                    HStack {
+                        Button("全选 \(ArknightsMedalAsset.medals.count) 枚蚀刻章") {
                             enabledMedals = Set(ArknightsMedalAsset.medals.map(\.id))
                             ArknightsMedalRenderer.enabledMedalIDs = enabledMedals
                         }
@@ -156,26 +170,29 @@ struct SettingsView: View {
                             ArknightsMedalRenderer.enabledMedalIDs = enabledMedals
                         }
                     }
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
-                        ForEach(ArknightsMedalAsset.medals) { medal in
-                            Toggle(isOn: Binding(
-                                get: { enabledMedals.contains(medal.id) },
-                                set: { isOn in
-                                    if isOn {
-                                        enabledMedals.insert(medal.id)
-                                    } else if enabledMedals.count > 1 {
-                                        enabledMedals.remove(medal.id)
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                            ForEach(ArknightsMedalAsset.medals) { medal in
+                                Toggle(isOn: Binding(
+                                    get: { enabledMedals.contains(medal.id) },
+                                    set: { isOn in
+                                        if isOn {
+                                            enabledMedals.insert(medal.id)
+                                        } else if enabledMedals.count > 1 {
+                                            enabledMedals.remove(medal.id)
+                                        }
+                                        ArknightsMedalRenderer.enabledMedalIDs = enabledMedals
                                     }
-                                    ArknightsMedalRenderer.enabledMedalIDs = enabledMedals
+                                )) {
+                                    Text(medal.name)
+                                        .font(.caption)
+                                        .lineLimit(1)
                                 }
-                            )) {
-                                Text(medal.name)
-                                    .font(.caption)
-                                    .lineLimit(1)
+                                .toggleStyle(.checkbox)
                             }
-                            .toggleStyle(.checkbox)
                         }
                     }
+                    .frame(height: 150)
                 }
             }
 

@@ -16,13 +16,29 @@ import Foundation
 
 final class ArknightsMedalRenderer {
     enum BoardMode: String, CaseIterable, Identifiable, Sendable {
-        case customHoneycomb = "精选蚀刻章满屏混排 (蜂巢陈列墙)"
+        case customHoneycomb = "精选蚀刻章无限滚动墙 (136枚蜂巢长卷)"
+        case groupCarousel   = "活动蚀刻章套组展板连卷 (12套经典活动长卷)"
         case loneTrail       = "孤星套组展板 + 精选蚀刻章"
         case hortus          = "空想花庭展板 + 精选蚀刻章"
         case stultifera      = "愚人号展板 + 精选蚀刻章"
         case babel           = "巴别塔展板 + 精选蚀刻章"
 
         var id: String { rawValue }
+    }
+
+    private var scrollOffsetPx: Double = 0.0
+    private var lastRenderTime: Double = 0.0
+
+    static var scrollSpeedPtsPerSec: Double {
+        get {
+            if UserDefaults.standard.object(forKey: "arknightsMedalScrollSpeed") == nil {
+                return 38.0
+            }
+            return UserDefaults.standard.double(forKey: "arknightsMedalScrollSpeed")
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "arknightsMedalScrollSpeed")
+        }
     }
 
     static var boardMode: BoardMode {
@@ -81,13 +97,28 @@ final class ArknightsMedalRenderer {
     ]
 
     func draw(_ ctx: CGContext, time: Double, reducedMotion: Bool) {
+        let dt: Double
+        if lastRenderTime == 0 || time < lastRenderTime {
+            dt = 0.0
+        } else {
+            dt = min(0.25, time - lastRenderTime)
+        }
+        lastRenderTime = time
+
         let mode = Self.boardMode
         let enabledSet = Self.enabledMedalIDs
         let selectedMedals = ArknightsMedalAsset.medals.filter { enabledSet.contains($0.id) }
         let activeMedals = selectedMedals.isEmpty ? ArknightsMedalAsset.medals : selectedMedals
 
+        let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
+        if speed > 0.1 {
+            scrollOffsetPx += dt * speed
+        }
+
         if mode == .customHoneycomb {
             drawCustomHoneycombWall(ctx, medals: activeMedals, time: time, reducedMotion: reducedMotion)
+        } else if mode == .groupCarousel {
+            drawScrollingGroupBannerCarousel(ctx, medals: activeMedals, time: time, reducedMotion: reducedMotion)
         } else {
             drawEventBannerWithCustomCluster(ctx, mode: mode, medals: activeMedals, time: time, reducedMotion: reducedMotion)
         }
@@ -154,59 +185,119 @@ final class ArknightsMedalRenderer {
         let medPool   = medals.filter { $0.tier == .medium }
         let smallPool = medals.filter { $0.tier == .small }
 
-        var lIdx = 0
-        var mIdx = 0
-        var sIdx = 0
+        // Infinite horizontal honeycomb conveyor: tile the 17-slot honeycomb pattern every `tileWidth = 1836` px,
+        // advancing medal indices per virtual tile so all 136 medals rotate across the wall seamlessly!
+        let tileWidth: CGFloat = 1836.0
+        let baseTileIdx = max(0, Int(floor(scrollOffsetPx / Double(tileWidth))))
+        let wrappedShift = CGFloat(scrollOffsetPx - Double(baseTileIdx) * Double(tileWidth))
 
-        // First draw subtle connecting honeycomb lattice lines between neighboring slots
-        for i in 0..<fullWallSlots.count {
-            for j in (i + 1)..<fullWallSlots.count {
-                let a = fullWallSlots[i]
-                let b = fullWallSlots[j]
-                let dist = hypot(a.cx - b.cx, a.cy - b.cy)
-                if dist < 235 {
-                    Draw.line(ctx,
-                              from: CGPoint(x: a.cx, y: a.cy),
-                              to: CGPoint(x: b.cx, y: b.cy),
-                              color: CGColor(red: 0.22, green: 0.21, blue: 0.20, alpha: 0.42),
-                              width: 1.5)
+        ctx.saveGState()
+        ctx.clip(to: CGRect(x: 17, y: 16, width: 1886, height: 448))
+
+        for tilePass in 0...1 {
+            let virtualTile = baseTileIdx + tilePass
+            let baseShiftX = CGFloat(tilePass) * tileWidth - wrappedShift
+
+            // 1. Draw subtle connecting honeycomb lattice lines between neighboring slots in this tile
+            for i in 0..<fullWallSlots.count {
+                for j in (i + 1)..<fullWallSlots.count {
+                    let a = fullWallSlots[i]
+                    let b = fullWallSlots[j]
+                    let dist = hypot(a.cx - b.cx, a.cy - b.cy)
+                    if dist < 235 {
+                        let ax = a.cx + baseShiftX
+                        let bx = b.cx + baseShiftX
+                        if max(ax, bx) < -60 || min(ax, bx) > 1980 {
+                            continue
+                        }
+                        Draw.line(ctx,
+                                  from: CGPoint(x: ax, y: a.cy),
+                                  to: CGPoint(x: bx, y: b.cy),
+                                  color: CGColor(red: 0.22, green: 0.21, blue: 0.20, alpha: 0.42),
+                                  width: 1.5)
+                    }
                 }
+            }
+
+            // 2. Draw each interlocking recessed hexagon socket + real PRTS Etched Medal
+            // Each tile has 5 large slots, 8 medium slots, and 4 small slots: advance by virtualTile so all 136 medals cycle!
+            var lIdx = virtualTile * 5
+            var mIdx = virtualTile * 8
+            var sIdx = virtualTile * 4
+            for (slotIdx, slot) in fullWallSlots.enumerated() {
+                let globalSlotIdx = virtualTile * fullWallSlots.count + slotIdx
+                let chosenMedal: ArknightsMedalAsset.MedalItem
+                switch slot.tier {
+                case .large:
+                    if !largePool.isEmpty {
+                        chosenMedal = largePool[lIdx % largePool.count]
+                        lIdx += 1
+                    } else {
+                        chosenMedal = medals[globalSlotIdx % medals.count]
+                    }
+                case .medium:
+                    if !medPool.isEmpty {
+                        chosenMedal = medPool[mIdx % medPool.count]
+                        mIdx += 1
+                    } else {
+                        chosenMedal = medals[globalSlotIdx % medals.count]
+                    }
+                case .small:
+                    if !smallPool.isEmpty {
+                        chosenMedal = smallPool[sIdx % smallPool.count]
+                        sIdx += 1
+                    } else if !medPool.isEmpty {
+                        chosenMedal = medPool[mIdx % medPool.count]
+                        mIdx += 1
+                    } else {
+                        chosenMedal = medals[globalSlotIdx % medals.count]
+                    }
+                }
+
+                let drawCX = slot.cx + baseShiftX
+                if drawCX < -130 || drawCX > 2050 {
+                    continue
+                }
+                drawMedalInSocket(ctx, medal: chosenMedal, slotTier: slot.tier,
+                                  cx: drawCX, cy: slot.cy, index: globalSlotIdx,
+                                  time: time, reducedMotion: reducedMotion)
             }
         }
+        ctx.restoreGState()
+    }
 
-        // Draw each interlocking recessed hexagon socket + real PRTS Etched Medal
-        for (slotIdx, slot) in fullWallSlots.enumerated() {
-            let chosenMedal: ArknightsMedalAsset.MedalItem
-            switch slot.tier {
-            case .large:
-                if !largePool.isEmpty {
-                    chosenMedal = largePool[lIdx % largePool.count]
-                    lIdx += 1
-                } else {
-                    chosenMedal = medals[slotIdx % medals.count]
-                }
-            case .medium:
-                if !medPool.isEmpty {
-                    chosenMedal = medPool[mIdx % medPool.count]
-                    mIdx += 1
-                } else {
-                    chosenMedal = medals[slotIdx % medals.count]
-                }
-            case .small:
-                if !smallPool.isEmpty {
-                    chosenMedal = smallPool[sIdx % smallPool.count]
-                    sIdx += 1
-                } else if !medPool.isEmpty {
-                    chosenMedal = medPool[mIdx % medPool.count]
-                    mIdx += 1
-                } else {
-                    chosenMedal = medals[slotIdx % medals.count]
-                }
+    // MARK: - Mode 1B: Infinite Scrolling Carousel of Official Event Medal Set Banners (孤星 / 空想花庭 / 愚人号 / 巴别塔)
+
+    private func drawScrollingGroupBannerCarousel(_ ctx: CGContext, medals: [ArknightsMedalAsset.MedalItem],
+                                                  time: Double, reducedMotion: Bool) {
+        let fullRect = CGRect(x: 0, y: 0, width: 1920, height: 480)
+        ctx.setFillColor(CGColor(red: 0.065, green: 0.067, blue: 0.072, alpha: 1.0))
+        ctx.fill(fullRect)
+
+        let banners = ArknightsMedalAsset.groupBanners
+        guard !banners.isEmpty else {
+            return
+        }
+        let bannerW: CGFloat = 1280.0
+        let bannerH: CGFloat = 440.0
+        let gapX: CGFloat = 28.0
+        let pitch = Double(bannerW + gapX)
+        let totalCycle = pitch * Double(banners.count)
+        let wrapped = scrollOffsetPx.truncatingRemainder(dividingBy: totalCycle)
+        let firstIdx = Int(floor(wrapped / pitch))
+        let subOffset = wrapped - Double(firstIdx) * pitch
+
+        for slot in 0..<3 {
+            let bIdx = (firstIdx + slot) % banners.count
+            let drawX = CGFloat(20.0 + Double(slot) * pitch - subOffset)
+            if drawX > 1930 || drawX + bannerW < -20 {
+                continue
             }
-
-            drawMedalInSocket(ctx, medal: chosenMedal, slotTier: slot.tier,
-                              cx: slot.cx, cy: slot.cy, index: slotIdx,
-                              time: time, reducedMotion: reducedMotion)
+            let bRect = CGRect(x: drawX, y: 20, width: bannerW, height: bannerH)
+            drawCGImage(ctx, banners[bIdx].image, in: bRect)
+            ctx.setStrokeColor(CGColor(red: 0.34, green: 0.35, blue: 0.38, alpha: 0.95))
+            ctx.setLineWidth(2.0)
+            ctx.stroke(bRect)
         }
     }
 
@@ -225,7 +316,7 @@ final class ArknightsMedalRenderer {
         case .hortus:          targetID = "26side"
         case .stultifera:      targetID = "17side"
         case .babel:           targetID = "33side"
-        case .customHoneycomb: targetID = "25side"
+        case .customHoneycomb, .groupCarousel: targetID = "25side"
         }
 
         if let banner = ArknightsMedalAsset.groupBanners.first(where: { $0.id == targetID }) ?? ArknightsMedalAsset.groupBanners.first {
