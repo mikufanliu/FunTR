@@ -38,6 +38,22 @@ Three panels across 1920×480:
 
 ## Highlights
 
+### 🕹️ 19 Display Scenes (AI Arcade Stages + Arknights Native Showcases)
+
+Switchable from the menu bar, `Settings → Display`, or `--agent-view <name>` on the CLI (see [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full architecture and asset pipeline reference):
+
+- **System Monitor + 10 AI Mechanical / Arcade Stages** (reacting in real time to Claude Code & Codex tool calls):
+  - `system` (`System Monitor`), `reels` (`Wasteland Reels`), `slots` (`Comic Slots`), `roulette` (`Arcade Roulette`), `fighter` (`AI Fighter Arena`), `bartender` (`Cyber Bartender`), `pusher` (`Coin Pusher`), `fishing` (`Ocean Fishing`), `claw` (`Claw Crane`), `rhythm` (`Rhythm Taiko`), `gacha` (`Gacha Capsule`).
+- **8 Native Arknights Asset Galleries** (100% authentic PRTS / Monster Siren Records assets, with layout modes, filters, and scroll speed controls in Settings):
+  - `modules` (**Operator Modules**: 88 6★ operator modules + class/branch/direction badges)
+  - `medals` (**Etched Medals**: 136 etched medals + 12 event group banners, full-screen honeycomb & grouped modes)
+  - `relics` (**IS Relics Cabinet**: 159 Integrated Strategies curios across IS#1–IS#5 + 5 official IS theme backdrops, emblem plaques, Originium Ingot price tags, and hexagonal core medals)
+  - `skins` (**Dynamic Skins Showcase**: 19 full-stage Spine 3.8 animated illustrations + 12 official UI theme backdrops + `headAnchorRatio` head-clipping protection)
+  - `materials` (**Elite Materials Blueprint**: 48 T5/T4/T3 industrial materials, supporting both a 3-stage Rhodes Island Workshop synthesis blueprint and a 2-row shelf with mini formula strips)
+  - `music` (**Monster Siren Vinyl Turntable**: 48 MSR albums, QQ-Music style full-screen frosted glass cover backdrop + color-matched translucent vinyl disc + 286px spinning circular cover + single-row 308px square album ribbon, visual only)
+  - `enemies` (**Red-Gate Boss Dossiers**: 48 iconic bosses with official portraits, 4-stat `HP/ATK/DEF/RES` radar grades, and combat mechanics)
+  - `furnitures` (**RIIC Dormitory Showroom**: 44 dormitory themes rendered at crisp 1:1 native pixel resolution `532×178` + 263 native `226×169` individual furniture piece illustrations in a `3×2` showcase grid)
+
 ### 🤖 The agents cockpit
 
 Reads **local** Claude Code and Codex session records. Read-only, no network:
