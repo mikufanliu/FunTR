@@ -110,17 +110,17 @@ final class ArknightsSkinRenderer {
         }
 
         var rawItems: [(slotOffset: Int, rel: Double, focus: CGFloat, w: CGFloat, h: CGFloat)] = []
-        for slotOffset in -4...5 {
+        for slotOffset in -4...4 {
             let rel = Double(slotOffset) - frac
             let dist = abs(rel)
-            // Smooth bell curve `focus` in [0, 1]: 1.0 at center (`dist == 0`), 0.0 for side cards (`dist >= 1.15`)
-            let t = max(0.0, min(1.0, 1.0 - dist / 1.12))
+            // Smooth bell curve `focus` in [0, 1]: 1.0 at center (`dist == 0`), 0.0 for side cards (`dist >= 0.78`)
+            let t = max(0.0, min(1.0, 1.0 - dist / 0.78))
             let focus = CGFloat(t * t * (3.0 - 2.0 * t))
 
-            // Side cards are small narrow strips (`152 × 310`), center card expands to `780 × 452`
-            let sideScale = CGFloat(max(0.76, 1.0 - max(0.0, dist - 1.0) * 0.09))
-            let w = (152.0 * sideScale) + focus * (780.0 - 152.0 * sideScale)
-            let h = (310.0 * sideScale) + focus * (452.0 - 310.0 * sideScale)
+            // Side cards are compact narrow strips (`136 × 286`), center card expands to `780 × 452`
+            let sideScale = CGFloat(max(0.76, 1.0 - max(0.0, dist - 1.0) * 0.10))
+            let w = (136.0 * sideScale) + focus * (780.0 - 136.0 * sideScale)
+            let h = (286.0 * sideScale) + focus * (452.0 - 286.0 * sideScale)
             rawItems.append((slotOffset, rel, focus, w, h))
         }
 
@@ -133,10 +133,10 @@ final class ArknightsSkinRenderer {
             if a <= 1.0 {
                 // Smoothly transition across the wide center stage (`490 px` from center to first neighbor)
                 let ease = sin(a * .pi * 0.5)
-                offsetPx = ease * 486.0
+                offsetPx = ease * 490.0
             } else {
-                // Side strips are tightly packed (`164 px` pitch in the wings)
-                offsetPx = 486.0 + (a - 1.0) * 164.0
+                // Side strips are tightly packed (`148 px` pitch in the wings)
+                offsetPx = 490.0 + (a - 1.0) * 148.0
             }
             return 960.0 + CGFloat(sign * offsetPx)
         }
@@ -349,29 +349,55 @@ final class ArknightsSkinRenderer {
                       font: .systemFont(ofSize: 12.5, weight: .medium),
                       color: CGColor(red: 0.34, green: 0.36, blue: 0.41, alpha: 0.96))
 
-            // Overlapping 1:2 Store Portrait Card on bottom-right of Center Stage
-            let insetW: CGFloat = 98.0
-            let insetH: CGFloat = 196.0
-            let insetRect = CGRect(x: rect.maxX - insetW - 16, y: rect.maxY - insetH - 10, width: insetW, height: insetH)
-            let insetPath = CGPath(roundedRect: insetRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
-            ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: 4), blur: 8,
-                          color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.40))
-            ctx.setFillColor(CGColor(red: 0.15, green: 0.16, blue: 0.19, alpha: 1.0))
-            ctx.addPath(insetPath)
-            ctx.fillPath()
-            ctx.restoreGState()
+            // Overlapping Live Animated Spine Chibi Stage OR 1:2 Store Portrait Card on bottom-right of Center Stage
+            let frames = skin.spineFrames
+            if !frames.isEmpty {
+                let stageBox = CGRect(x: rect.maxX - 154, y: rect.maxY - 186, width: 142, height: 174)
+                let stageBoxPath = CGPath(roundedRect: stageBox, cornerWidth: 10, cornerHeight: 10, transform: nil)
+                ctx.saveGState()
+                ctx.setShadow(offset: CGSize(width: 0, height: 5), blur: 10,
+                              color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.45))
+                ctx.setFillColor(CGColor(red: 0.11, green: 0.12, blue: 0.15, alpha: 0.94))
+                ctx.addPath(stageBoxPath)
+                ctx.fillPath()
+                ctx.restoreGState()
 
-            ctx.saveGState()
-            ctx.addPath(insetPath)
-            ctx.clip()
-            drawCGImage(ctx, skin.portraitImage, in: insetRect)
-            ctx.restoreGState()
+                // Glowing floor ring under animated Spine chibi
+                ctx.setFillColor(brandAccent.copy(alpha: 0.28) ?? brandAccent)
+                ctx.fillEllipse(in: CGRect(x: stageBox.midX - 46, y: stageBox.maxY - 26, width: 92, height: 16))
 
-            ctx.setStrokeColor(CGColor(red: 0.95, green: 0.96, blue: 0.98, alpha: 0.96))
-            ctx.setLineWidth(2.0)
-            ctx.addPath(insetPath)
-            ctx.strokePath()
+                let fIdx = reducedMotion ? 0 : Int(floor(time * ArknightsSkinAsset.spineFps)) % frames.count
+                let spriteRect = CGRect(x: stageBox.midX - 72, y: stageBox.minY - 6, width: 144, height: 173)
+                drawCGImage(ctx, frames[fIdx], in: spriteRect)
+
+                ctx.setStrokeColor(brandAccent.copy(alpha: 0.90) ?? brandAccent)
+                ctx.setLineWidth(1.8)
+                ctx.addPath(stageBoxPath)
+                ctx.strokePath()
+            } else {
+                let insetW: CGFloat = 98.0
+                let insetH: CGFloat = 196.0
+                let insetRect = CGRect(x: rect.maxX - insetW - 16, y: rect.maxY - insetH - 10, width: insetW, height: insetH)
+                let insetPath = CGPath(roundedRect: insetRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
+                ctx.saveGState()
+                ctx.setShadow(offset: CGSize(width: 0, height: 4), blur: 8,
+                              color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.40))
+                ctx.setFillColor(CGColor(red: 0.15, green: 0.16, blue: 0.19, alpha: 1.0))
+                ctx.addPath(insetPath)
+                ctx.fillPath()
+                ctx.restoreGState()
+
+                ctx.saveGState()
+                ctx.addPath(insetPath)
+                ctx.clip()
+                drawCGImage(ctx, skin.portraitImage, in: insetRect)
+                ctx.restoreGState()
+
+                ctx.setStrokeColor(CGColor(red: 0.95, green: 0.96, blue: 0.98, alpha: 0.96))
+                ctx.setLineWidth(2.0)
+                ctx.addPath(insetPath)
+                ctx.strokePath()
+            }
         } else {
             // Compact Side Strip Label: Skin Name + Operator Name
             let sTitle = truncateText(skin.skinName, maxWidth: rect.width - 14, font: .systemFont(ofSize: 12.5, weight: .bold))
