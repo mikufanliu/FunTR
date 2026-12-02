@@ -23,6 +23,7 @@ struct SettingsView: View {
     @State private var relicTopicFilter: ArknightsRelicRenderer.TopicFilter = ArknightsRelicRenderer.topicFilter
     @State private var enabledRelics: Set<String> = ArknightsRelicRenderer.enabledRelicIDs
     @State private var relicScrollSpeed: Double = ArknightsRelicRenderer.scrollSpeedPtsPerSec
+    @State private var skinLayoutMode: ArknightsSkinRenderer.LayoutMode = ArknightsSkinRenderer.layoutMode
     @State private var enabledSkins: Set<String> = ArknightsSkinRenderer.enabledSkinIDs
     @State private var skinScrollSpeed: Double = ArknightsSkinRenderer.scrollSpeedPtsPerSec
 
@@ -258,7 +259,15 @@ struct SettingsView: View {
             }
 
             if state.currentSet == .arknightsSkins {
-                Section("方舟时装商店橱窗长卷设置 (71套干员时装)") {
+                Section("方舟动态皮肤陈列馆设置 (36套全画幅动态立绘)") {
+                    Picker("橱窗版式", selection: $skinLayoutMode) {
+                        ForEach(ArknightsSkinRenderer.LayoutMode.allCases) { lm in
+                            Text(lm.rawValue).tag(lm)
+                        }
+                    }
+                    .onChange(of: skinLayoutMode) { _, newVal in
+                        ArknightsSkinRenderer.layoutMode = newVal
+                    }
                     HStack {
                         Text("滚动速度")
                         Slider(value: $skinScrollSpeed, in: 0...120, step: 6)
@@ -270,12 +279,12 @@ struct SettingsView: View {
                             .frame(width: 64, alignment: .trailing)
                     }
                     HStack {
-                        Button("全选 \(ArknightsSkinAsset.skins.count) 套时装") {
+                        Button("全选 \(ArknightsSkinAsset.skins.count) 套动态皮肤") {
                             enabledSkins = Set(ArknightsSkinAsset.skins.map(\.id))
                             ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
                         }
-                        Button("只看前 7 套 (固定一屏)") {
-                            enabledSkins = Set(ArknightsSkinAsset.skins.prefix(7).map(\.id))
+                        Button("只看 SP-DYN 特殊动态") {
+                            enabledSkins = Set(ArknightsSkinAsset.skins.filter { $0.dynType == "SP-DYN" }.map(\.id))
                             ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
                         }
                     }
@@ -293,7 +302,7 @@ struct SettingsView: View {
                                         ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
                                     }
                                 )) {
-                                    Text("\(skin.operatorName) · \(skin.skinName)")
+                                    Text("[\(skin.dynType)] \(skin.operatorName) · \(skin.skinName)")
                                         .font(.caption)
                                         .lineLimit(1)
                                 }
