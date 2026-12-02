@@ -24,6 +24,7 @@ struct SettingsView: View {
     @State private var enabledRelics: Set<String> = ArknightsRelicRenderer.enabledRelicIDs
     @State private var relicScrollSpeed: Double = ArknightsRelicRenderer.scrollSpeedPtsPerSec
     @State private var skinLayoutMode: ArknightsSkinRenderer.LayoutMode = ArknightsSkinRenderer.layoutMode
+    @State private var skinUIThemeId: String = ArknightsSkinRenderer.uiThemeId
     @State private var enabledSkins: Set<String> = ArknightsSkinRenderer.enabledSkinIDs
     @State private var skinScrollSpeed: Double = ArknightsSkinRenderer.scrollSpeedPtsPerSec
 
@@ -259,7 +260,16 @@ struct SettingsView: View {
             }
 
             if state.currentSet == .arknightsSkins {
-                Section("方舟动态皮肤陈列馆设置 (36套全画幅动态立绘)") {
+                Section("方舟动态皮肤陈列馆设置 (12套官方界面主题背景 + 全屏动态立绘)") {
+                    Picker("主界面背景主题", selection: $skinUIThemeId) {
+                        Text("随皮肤自动轮换 (12套官方背景)").tag("auto")
+                        ForEach(ArknightsSkinAsset.uiThemes) { theme in
+                            Text(theme.name).tag(theme.id)
+                        }
+                    }
+                    .onChange(of: skinUIThemeId) { _, newVal in
+                        ArknightsSkinRenderer.uiThemeId = newVal
+                    }
                     Picker("橱窗版式", selection: $skinLayoutMode) {
                         ForEach(ArknightsSkinRenderer.LayoutMode.allCases) { lm in
                             Text(lm.rawValue).tag(lm)

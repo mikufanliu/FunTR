@@ -1,9 +1,10 @@
-// ArknightsSkinRenderer.swift — Frameless Full-Height 1920 × 480 Arknights Dynamic Illustration Spotlight (无边框满屏动态大立绘展台)
+// ArknightsSkinRenderer.swift — Official Arknights UI Theme Background + Oversized Center Dwell Dynamic Illustration (官方主题背景 + 超大驻留动态立绘展台)
 //
-// No card borders, no bottom white text bar, no bottom-right chibi inset:
-//   · Center stage (`x = 960`) renders the FULL-HEIGHT (`480px`) frameless Dynamic Illustration (`fullStageFrames` from PRTS `spine38/dyn/`)
-//     playing real skeletal animation frames across the entire height of the screen!
-//   · Side strips are small, dimmed frameless vertical portraits receding into the wings
+// Addresses all four visual refinements:
+//   1. Official PRTS Arknights UI Theme Backgrounds (`彼端·莱茵生命`, `秘海·伊比利亚`, `商业·卡西米尔`, `庆典·周年大厅`, `显扬·拉特兰`, `山岳·炎国`, `青穰·天师府`, `意塑·萨卡兹熔炉`, `深蓝·水月之树`, `阴云·猩红古堡`, `泉湾·火山夜色`, `夜幕·罗德岛`) instead of plain black!
+//   2. Long Center Dwell Pause: Each dynamic skin pauses in the center spotlight for ~5.5 seconds (82% of the cycle is stationary dwell, 18% is a smooth ease-in-out slide to the next skin) so you can fully appreciate the animation!
+//   3. Fewer Side Cards: Only 1–2 subtle preview strips on each far edge (`±680 px` from center), leaving a wide, uncluttered central stage (`1160 px` wide)
+//   4. Larger Center Dynamic Illustration: Scaled up to `540 px` tall (`1.12x` full screen height) so the operator and dynamic effects command the screen!
 //
 // @author liuyuxiang
 
@@ -13,14 +14,23 @@ import Foundation
 
 final class ArknightsSkinRenderer {
     enum LayoutMode: String, CaseIterable, Identifiable, Sendable {
-        case wideSplash    = "无边框满屏动态大图聚光展台 (中间大图真动态)"
+        case wideSplash    = "中心驻留动态大图展台 (停留欣赏+两侧极简预览)"
         case boutiqueStrip = "时装商店竖幅长卷 (7连立绘)"
 
         var id: String { rawValue }
     }
 
-    private var scrollProgress: Double = 0.0
+    private var cycleCursor: Double = 0.0
     private var lastRenderTime: Double = 0.0
+
+    static var uiThemeId: String {
+        get {
+            UserDefaults.standard.string(forKey: "arknightsSkinUIThemeId") ?? "auto"
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "arknightsSkinUIThemeId")
+        }
+    }
 
     static var layoutMode: LayoutMode {
         get {
@@ -35,7 +45,7 @@ final class ArknightsSkinRenderer {
     static var scrollSpeedPtsPerSec: Double {
         get {
             if UserDefaults.standard.object(forKey: "arknightsSkinScrollSpeed") == nil {
-                return 36.0
+                return 30.0
             }
             return UserDefaults.standard.double(forKey: "arknightsSkinScrollSpeed")
         }
@@ -70,30 +80,85 @@ final class ArknightsSkinRenderer {
         let filtered = ArknightsSkinAsset.skins.filter { enabledSet.contains($0.id) }
         let activeSkins = filtered.isEmpty ? ArknightsSkinAsset.skins : filtered
 
-        drawBoutiqueBackground(ctx)
+        let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
+        if activeSkins.count > 1 && speed > 0.1 {
+            // At default speed 30, each skin gets a full ~6.0 second showcase cycle (nearly 5 seconds of stationary center dwell!)
+            let cyclesPerSec = speed / 180.0
+            cycleCursor = (cycleCursor + dt * cyclesPerSec).truncatingRemainder(dividingBy: Double(activeSkins.count))
+        }
+
+        let baseIdx = Int(floor(cycleCursor))
+        let rawPhase = cycleCursor - Double(baseIdx)
+
+        // Dwell-and-Glide easing:
+        // For the first 78% of each cycle (`rawPhase` in `0.0 .. 0.78`), `easedFrac == 0.0` so the center skin stays completely still in the spotlight!
+        // During the final 22% (`0.78 .. 1.0`), it glides smoothly (`smoothstep`) to the next skin.
+        let dwellRatio: Double = 0.78
+        let easedFrac: Double
+        if rawPhase < dwellRatio {
+            easedFrac = 0.0
+        } else {
+            let t = (rawPhase - dwellRatio) / (1.0 - dwellRatio)
+            easedFrac = t * t * (3.0 - 2.0 * t)
+        }
+
+        // 1. Official Arknights Home UI Theme Background (`1920 × 480`)
+        drawOfficialUIThemeBackdrop(ctx, activeIndex: baseIdx, transitionFrac: easedFrac)
 
         if Self.layoutMode == .wideSplash {
-            drawFramelessCenterSpotlight(ctx, skins: activeSkins, dt: dt, time: time, reducedMotion: reducedMotion)
+            drawDwellCenterSpotlight(ctx, skins: activeSkins, baseIdx: baseIdx, frac: easedFrac, time: time, reducedMotion: reducedMotion)
         } else {
             drawBoutiqueStripCarousel(ctx, skins: activeSkins, dt: dt, time: time, reducedMotion: reducedMotion)
         }
     }
 
-    // MARK: - Mode 1: Frameless Full-Height Dynamic Illustration Spotlight (No borders, no bottom text, no chibi inset!)
+    // MARK: - 1. Official PRTS Home Screen UI Theme Backdrop (`彼端 / 秘海 / 商业 / 庆典 / 显扬 / 山岳 / 青穰 / 意塑`)
 
-    private func drawFramelessCenterSpotlight(_ ctx: CGContext, skins: [ArknightsSkinAsset.SkinItem],
-                                              dt: Double, time: Double, reducedMotion: Bool) {
+    private func drawOfficialUIThemeBackdrop(_ ctx: CGContext, activeIndex: Int, transitionFrac: Double) {
+        let fullRect = CGRect(x: 0, y: 0, width: 1920, height: 480)
+        let themes = ArknightsSkinAsset.uiThemes
+        guard !themes.isEmpty else {
+            ctx.setFillColor(CGColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1.0))
+            ctx.fill(fullRect)
+            return
+        }
+
+        let chosenId = Self.uiThemeId
+        if chosenId != "auto", let matched = themes.first(where: { $0.id == chosenId }) {
+            drawCGImage(ctx, matched.image, in: fullRect)
+        } else {
+            // Auto mode: pair each skin with an official Arknights UI theme backdrop and cross-fade smoothly during transitions
+            let idxA = activeIndex % themes.count
+            let idxB = (activeIndex + 1) % themes.count
+            drawCGImage(ctx, themes[idxA].image, in: fullRect)
+            if transitionFrac > 0.01 && idxA != idxB {
+                ctx.saveGState()
+                ctx.setAlpha(CGFloat(transitionFrac))
+                drawCGImage(ctx, themes[idxB].image, in: fullRect)
+                ctx.restoreGState()
+            }
+        }
+
+        // Subtle atmospheric vignette on the left/right wings so the center dynamic illustration pops with maximum contrast
+        let edgeDark = CGColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 0.58)
+        let centerClear = CGColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 0.14)
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                 colors: [edgeDark, centerClear, edgeDark] as CFArray,
+                                 locations: [0.0, 0.5, 1.0]) {
+            ctx.drawLinearGradient(grad,
+                                   start: CGPoint(x: 0, y: 240),
+                                   end: CGPoint(x: 1920, y: 240),
+                                   options: [])
+        }
+    }
+
+    // MARK: - 2. Oversized Center Dynamic Illustration with Only 2 Far-Wing Preview Strips
+
+    private func drawDwellCenterSpotlight(_ ctx: CGContext, skins: [ArknightsSkinAsset.SkinItem],
+                                          baseIdx: Int, frac: Double, time: Double, reducedMotion: Bool) {
         guard !skins.isEmpty else {
             return
         }
-        let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
-        if skins.count > 1 && speed > 0.1 {
-            let itemsPerSec = speed / 180.0
-            scrollProgress = (scrollProgress + dt * itemsPerSec).truncatingRemainder(dividingBy: Double(skins.count))
-        }
-
-        let baseIdx = Int(floor(scrollProgress))
-        let frac = scrollProgress - Double(baseIdx)
 
         struct SlotItem {
             let skin: ArknightsSkinAsset.SkinItem
@@ -103,34 +168,35 @@ final class ArknightsSkinRenderer {
             let cx: CGFloat
         }
 
-        func coverflowCenterX(for rel: Double) -> CGFloat {
+        // Only show `slotOffset` in `-2...2` (1–2 small preview strips tucked far in the left/right wings at `±640 px` and `±810 px`),
+        // giving the center dynamic illustration a huge `1280 px` wide open stage!
+        func wingCenterX(for rel: Double) -> CGFloat {
             let sign: Double = rel >= 0 ? 1.0 : -1.0
             let a = abs(rel)
             let offsetPx: Double
             if a <= 1.0 {
                 let ease = sin(a * .pi * 0.5)
-                offsetPx = ease * 460.0
+                offsetPx = ease * 635.0
             } else {
-                offsetPx = 460.0 + (a - 1.0) * 128.0
+                offsetPx = 635.0 + (a - 1.0) * 168.0
             }
             return 960.0 + CGFloat(sign * offsetPx)
         }
 
         var renderList: [SlotItem] = []
-        for slotOffset in -5...5 {
+        for slotOffset in -2...2 {
             let rel = Double(slotOffset) - frac
             let dist = abs(rel)
-            let t = max(0.0, min(1.0, 1.0 - dist / 0.72))
+            let t = max(0.0, min(1.0, 1.0 - dist / 0.75))
             let focus = CGFloat(t * t * (3.0 - 2.0 * t))
-            let cx = coverflowCenterX(for: rel)
-            if cx < -150 || cx > 2070 {
+            let cx = wingCenterX(for: rel)
+            if cx < -120 || cx > 2040 {
                 continue
             }
             let wrappedIdx = ((baseIdx + slotOffset) % skins.count + skins.count) % skins.count
             renderList.append(SlotItem(skin: skins[wrappedIdx], itemIdx: wrappedIdx, rel: rel, focus: focus, cx: cx))
         }
 
-        // Draw back-to-front so the full-height center dynamic illustration floats cleanly on top
         renderList.sort { abs($0.rel) > abs($1.rel) }
 
         for item in renderList {
@@ -144,48 +210,44 @@ final class ArknightsSkinRenderer {
                                    index: Int, time: Double, reducedMotion: Bool) {
         let dist = abs(rel)
 
-        // 1. Small Dimmed Side Strips (`focus < 0.85`): narrow 1:2 portrait strips receding into the dark wings
-        if focus < 0.88 {
-            let sideScale = CGFloat(max(0.62, 1.0 - max(0.0, dist - 1.0) * 0.12))
-            let w: CGFloat = 112.0 * sideScale
-            let h: CGFloat = 224.0 * sideScale
+        // 1. Far-Wing Small Preview Strips (`focus < 0.85`): at most 2 per side, tucked near the screen edges
+        if focus < 0.85 {
+            let sideScale = CGFloat(max(0.72, 1.0 - max(0.0, dist - 1.0) * 0.18))
+            let w: CGFloat = 118.0 * sideScale
+            let h: CGFloat = 236.0 * sideScale
             let sideRect = CGRect(x: cx - w * 0.5, y: 240.0 - h * 0.5, width: w, height: h)
 
             ctx.saveGState()
-            let sideAlpha = CGFloat(max(0.18, min(0.75, (1.0 - Double(focus)) * (0.72 - max(0.0, dist - 1.0) * 0.12))))
+            let sideAlpha = CGFloat(max(0.22, min(0.72, (1.0 - Double(focus)) * (0.68 - max(0.0, dist - 1.0) * 0.22))))
             ctx.setAlpha(sideAlpha)
-            let clipPath = CGPath(roundedRect: sideRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
+            let clipPath = CGPath(roundedRect: sideRect, cornerWidth: 7, cornerHeight: 7, transform: nil)
             ctx.addPath(clipPath)
             ctx.clip()
             drawCGImage(ctx, skin.portraitImage, in: sideRect)
             ctx.restoreGState()
         }
 
-        // 2. Center Full-Height (`480px`) Frameless Dynamic Big Illustration (`focus > 0.05`)
+        // 2. Oversized Center Full-Stage Dynamic Illustration (`focus > 0.05`)
+        // Scaled up to `548 px` tall (`1.14x` full screen height) so the character & animated effects are bold, crisp, and unmistakable!
         if focus > 0.05 {
             ctx.saveGState()
             ctx.setAlpha(min(1.0, focus * 1.15))
 
             let animFrames = skin.fullStageFrames
             if !animFrames.isEmpty {
-                // Real Full-Stage Spine Animated Dynamic Illustration (`560 × 460` transparent frame, scaled proportionally to full 480px height!)
                 let frameIdx = reducedMotion ? 0 : Int(floor(time * ArknightsSkinAsset.fullStageFps)) % animFrames.count
                 let frameImg = animFrames[frameIdx]
                 let aspect = CGFloat(frameImg.width) / CGFloat(max(1, frameImg.height))
-                let targetH: CGFloat = 320.0 + focus * 158.0
+                let targetH: CGFloat = 340.0 + focus * 208.0
                 let targetW: CGFloat = targetH * aspect
                 let drawRect = CGRect(x: cx - targetW * 0.5, y: 240.0 - targetH * 0.5, width: targetW, height: targetH)
                 drawCGImage(ctx, frameImg, in: drawRect)
             } else {
-                // Fallback for skins without PRTS spine38/dyn: full-height 1:1 proportional splash art
                 let spImg = skin.splashImage
                 let aspect = CGFloat(spImg.width) / CGFloat(max(1, spImg.height))
-                let targetH: CGFloat = 320.0 + focus * 156.0
+                let targetH: CGFloat = 340.0 + focus * 204.0
                 let targetW: CGFloat = targetH * aspect
                 let drawRect = CGRect(x: cx - targetW * 0.5, y: 240.0 - targetH * 0.5, width: targetW, height: targetH)
-                let clipPath = CGPath(roundedRect: drawRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
-                ctx.addPath(clipPath)
-                ctx.clip()
                 drawCGImage(ctx, spImg, in: drawRect)
             }
 
@@ -193,23 +255,18 @@ final class ArknightsSkinRenderer {
         }
     }
 
-    // MARK: - Mode 2: 7-Card Vertical Boutique Strip (`252 × 444`)
+    // MARK: - Mode 2: 7-Card Vertical Boutique Strip
 
     private func drawBoutiqueStripCarousel(_ ctx: CGContext, skins: [ArknightsSkinAsset.SkinItem],
                                            dt: Double, time: Double, reducedMotion: Bool) {
         let cardW: CGFloat = 240.0
-        let cardH: CGFloat = 460.0
+        let cardH: CGFloat = 456.0
         let gapX: CGFloat = 16.0
         let pitch = Double(cardW + gapX)
-        let totalCycle = pitch * Double(skins.count)
+        let totalPx = cycleCursor * pitch
 
-        let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
-        if skins.count > 7 && speed > 0.1 {
-            scrollProgress = (scrollProgress + dt * speed).truncatingRemainder(dividingBy: totalCycle)
-        }
-
-        let firstSlot = Int(floor(scrollProgress / pitch))
-        let subOffset = scrollProgress - Double(firstSlot) * pitch
+        let firstSlot = Int(floor(totalPx / pitch))
+        let subOffset = totalPx - Double(firstSlot) * pitch
 
         for slot in 0..<9 {
             let itemIdx = ((firstSlot + slot) % skins.count + skins.count) % skins.count
@@ -218,44 +275,12 @@ final class ArknightsSkinRenderer {
                 continue
             }
             let skin = skins[itemIdx]
-            let rect = CGRect(x: drawX, y: 10, width: cardW, height: cardH)
+            let rect = CGRect(x: drawX, y: 12, width: cardW, height: cardH)
             ctx.saveGState()
             ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 8, cornerHeight: 8, transform: nil))
             ctx.clip()
             drawCGImage(ctx, skin.portraitImage, in: rect)
             ctx.restoreGState()
-        }
-    }
-
-    // MARK: - Helpers
-
-    private func drawBoutiqueBackground(_ ctx: CGContext) {
-        let fullRect = CGRect(x: 0, y: 0, width: 1920, height: 480)
-        let topCol = CGColor(red: 0.055, green: 0.058, blue: 0.070, alpha: 1.0)
-        let botCol = CGColor(red: 0.028, green: 0.030, blue: 0.038, alpha: 1.0)
-        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                 colors: [topCol, botCol] as CFArray,
-                                 locations: [0.0, 1.0]) {
-            ctx.drawLinearGradient(grad,
-                                   start: CGPoint(x: 0, y: 0),
-                                   end: CGPoint(x: 0, y: 480),
-                                   options: [])
-        } else {
-            ctx.setFillColor(topCol)
-            ctx.fill(fullRect)
-        }
-
-        // Soft center spotlight glow behind the 480px full-height dynamic illustration
-        let spotCenter = CGPoint(x: 960, y: 240)
-        let c0 = CGColor(red: 0.18, green: 0.22, blue: 0.32, alpha: 0.38)
-        let c1 = CGColor(red: 0.03, green: 0.04, blue: 0.05, alpha: 0.0)
-        if let rGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                  colors: [c0, c1] as CFArray,
-                                  locations: [0.0, 1.0]) {
-            ctx.drawRadialGradient(rGrad,
-                                   startCenter: spotCenter, startRadius: 20,
-                                   endCenter: spotCenter, endRadius: 480,
-                                   options: [])
         }
     }
 
