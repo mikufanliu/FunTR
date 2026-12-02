@@ -59,7 +59,8 @@ struct MacTREntry {
         migrateLegacyDefaults()
 
         if CommandLine.arguments.contains("--agent-view"), DisplaySet.commandSelection(CommandLine.arguments) == nil {
-            print("[ERROR] --agent-view system|reels")
+            let valid = DisplaySet.allCases.map(\.commandName).joined(separator: "|")
+            print("[ERROR] --agent-view \(valid)")
             return
         }
 

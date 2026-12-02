@@ -34,15 +34,33 @@
 
 ## 亮点
 
-### 废土滚筒 · Agent Engine
+### 🕹️ 19 套显示场景（AI 街机舞台 + 明日方舟原生图鉴馆）
 
-菜单栏可在原仪表盘与全屏机械场景间切换，也可以用下面的命令预览：
+菜单栏原生菜单或 `Settings → Display → 显示场景`（以及命令行 `--agent-view <name>`）现已支持 **19 套完整场景**（详细架构与各文件职责见 [`ARCHITECTURE.md`](ARCHITECTURE.md)）：
 
-菜单栏原生菜单或 Settings → Display → 显示场景可选择：**System Monitor、废土滚筒**。选择会保存；切到系统监控后，Agent 的能量、去重记录及演出仍持续推进，切回不重新计数。旧 Agent 场景配置名称迁移到废土滚筒，`--agent-stage` 保持为新版别名。`--agent-view` 仅接受 `system|reels`，非法值会明确报错。
+- **系统监控与 10 套 AI 机械/街机互动舞台**（实时读取 Claude Code / Codex 工具调用信号驱动物理与街机演出）：
+  - `system`（System Monitor 经典三栏控制塔）、`reels`（废土滚筒）、`slots`（美漫老虎机）、`roulette`（街机水果机）、`fighter`（AI 格斗擂台）、`bartender`（赛博调酒馆）、`pusher`（黄金推币机）、`fishing`（深海捕鱼机）、`claw`（街机抓娃娃机）、`rhythm`（音游太鼓机）、`gacha`（赛博扭蛋机）。
+- **8 套明日方舟官方原生资源主题展馆**（均支持在设置面板中切换版式、筛选分类与调节滚动速度）：
+  - `modules`（**方舟模组画廊**：88 个六星干员模组 + 职业/分支/方向标全图标）
+  - `medals`（**方舟蚀刻章墙**：136 枚蚀刻章 + 12 张活动套组横幅，支持满屏蜂窝混排与分组模式）
+  - `relics`（**方舟肉鸽藏品柜**：159 件五大肉鸽秘宝 + 5 大肉鸽官方主题背景/套组铭牌/源石锭标价/六边形主章）
+  - `skins`（**方舟时装橱窗**：19 套全画幅 Spine 3.8 真动态立绘 + 12 套官方主界面主题背景 + 头部防裁切安全锚点）
+  - `materials`（**方舟材料蓝图**：48 种 T5 金 / T4 紫 / T3 蓝工业材料，支持「罗德岛加工站 3 阶全链路合成蓝图台」与「双排图鉴 + 迷你合成公式条」双模式）
+  - `music`（**塞壬黑胶唱机**：48 张塞壬唱片-MSR 官方代表专辑，QQ 音乐风全屏封面毛玻璃背景 + 跟随封面自动取色的半透明彩胶大转盘 + 286px 圆形旋转封面 + 单列 308px 巨幅封面长卷，纯视觉不发声）
+  - `enemies`（**方舟红门领袖**：48 位传奇敌方 BOSS 高清头像 + 官方生/攻/防/抗四维评级雷达图与机制档案）
+  - `furnitures`（**方舟基建家具**：44 套基建宿舍主题 `1:1` 原生锐度总览 + 263 张原生超清 `226×169` 单件家具立绘 `3×2` 展柜）
 
 ```bash
 .build/release/FunTR --agent-view reels              # 废土滚筒，真实事件 + USB
 .build/release/FunTR --agent-view system             # 系统监控
+.build/release/FunTR --agent-view materials          # 方舟高阶材料 3 阶合成蓝图
+.build/release/FunTR --agent-view music              # 塞壬唱片 QQ 音乐风毛玻璃主题彩胶唱机
+.build/release/FunTR --agent-view enemies            # 罗德岛敌方领袖红门档案
+.build/release/FunTR --agent-view furnitures         # 罗德岛基建家具 1:1 超清单品展柜
+.build/release/FunTR --agent-view skins              # 方舟全画幅动态皮肤陈列馆
+.build/release/FunTR --agent-view relics             # 方舟肉鸽藏品陈列柜
+.build/release/FunTR --agent-view medals             # 方舟蚀刻章蜂窝陈列墙
+.build/release/FunTR --agent-view modules            # 方舟六星模组画廊
 .build/release/FunTR --agent-view reels --preview    # 真实事件，本机预览，不占 USB
 .build/release/FunTR --agent-demo --preview          # 显著标记 DEMO 的模拟事件
 .build/release/FunTR --agent-demo --agent-view reels --gif /tmp/reels.gif --frames 720 --fps 15 --scale 1 --keyframes /tmp/existing-directory
