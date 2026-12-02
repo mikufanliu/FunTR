@@ -27,6 +27,7 @@ struct SettingsView: View {
     @State private var skinUIThemeId: String = ArknightsSkinRenderer.uiThemeId
     @State private var enabledSkins: Set<String> = ArknightsSkinRenderer.enabledSkinIDs
     @State private var skinScrollSpeed: Double = ArknightsSkinRenderer.scrollSpeedPtsPerSec
+    @State private var skinCenterScale: Double = ArknightsSkinRenderer.centerScaleMultiplier
 
     var body: some View {
         TabView {
@@ -158,6 +159,16 @@ struct SettingsView: View {
                         ArknightsMedalRenderer.boardMode = newVal
                     }
                     HStack {
+                        Text("立绘放大倍率")
+                        Slider(value: $skinCenterScale, in: 1.0...1.85, step: 0.05)
+                            .onChange(of: skinCenterScale) { _, newVal in
+                                ArknightsSkinRenderer.centerScaleMultiplier = newVal
+                            }
+                        Text(String(format: "%.2fx", skinCenterScale))
+                            .monospacedDigit()
+                            .frame(width: 64, alignment: .trailing)
+                    }
+                    HStack {
                         Text("滚动速度")
                         Slider(value: $medalScrollSpeed, in: 0...120, step: 6)
                             .onChange(of: medalScrollSpeed) { _, newVal in
@@ -212,6 +223,16 @@ struct SettingsView: View {
                     }
                     .onChange(of: relicTopicFilter) { _, newVal in
                         ArknightsRelicRenderer.topicFilter = newVal
+                    }
+                    HStack {
+                        Text("立绘放大倍率")
+                        Slider(value: $skinCenterScale, in: 1.0...1.85, step: 0.05)
+                            .onChange(of: skinCenterScale) { _, newVal in
+                                ArknightsSkinRenderer.centerScaleMultiplier = newVal
+                            }
+                        Text(String(format: "%.2fx", skinCenterScale))
+                            .monospacedDigit()
+                            .frame(width: 64, alignment: .trailing)
                     }
                     HStack {
                         Text("滚动速度")
@@ -277,6 +298,16 @@ struct SettingsView: View {
                     }
                     .onChange(of: skinLayoutMode) { _, newVal in
                         ArknightsSkinRenderer.layoutMode = newVal
+                    }
+                    HStack {
+                        Text("立绘放大倍率")
+                        Slider(value: $skinCenterScale, in: 1.0...1.85, step: 0.05)
+                            .onChange(of: skinCenterScale) { _, newVal in
+                                ArknightsSkinRenderer.centerScaleMultiplier = newVal
+                            }
+                        Text(String(format: "%.2fx", skinCenterScale))
+                            .monospacedDigit()
+                            .frame(width: 64, alignment: .trailing)
                     }
                     HStack {
                         Text("滚动速度")

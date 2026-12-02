@@ -54,6 +54,18 @@ final class ArknightsSkinRenderer {
         }
     }
 
+    static var centerScaleMultiplier: Double {
+        get {
+            if UserDefaults.standard.object(forKey: "arknightsSkinCenterScale") == nil {
+                return 1.38
+            }
+            return UserDefaults.standard.double(forKey: "arknightsSkinCenterScale")
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "arknightsSkinCenterScale")
+        }
+    }
+
     static var enabledSkinIDs: Set<String> {
         get {
             guard let arr = UserDefaults.standard.stringArray(forKey: "arknightsEnabledSkins"),
@@ -168,23 +180,23 @@ final class ArknightsSkinRenderer {
             let cx: CGFloat
         }
 
-        // Only show `slotOffset` in `-2...2` (1–2 small preview strips tucked far in the left/right wings at `±640 px` and `±810 px`),
-        // giving the center dynamic illustration a huge `1280 px` wide open stage!
+        // Only show `slotOffset` in `-1...1` (1 subtle preview strip tucked at the far left/right edge `±760 px`),
+        // giving the oversized center dynamic illustration a massive `1520 px` wide open stage!
         func wingCenterX(for rel: Double) -> CGFloat {
             let sign: Double = rel >= 0 ? 1.0 : -1.0
             let a = abs(rel)
             let offsetPx: Double
             if a <= 1.0 {
                 let ease = sin(a * .pi * 0.5)
-                offsetPx = ease * 635.0
+                offsetPx = ease * 760.0
             } else {
-                offsetPx = 635.0 + (a - 1.0) * 168.0
+                offsetPx = 760.0 + (a - 1.0) * 180.0
             }
             return 960.0 + CGFloat(sign * offsetPx)
         }
 
         var renderList: [SlotItem] = []
-        for slotOffset in -2...2 {
+        for slotOffset in -1...1 {
             let rel = Double(slotOffset) - frac
             let dist = abs(rel)
             let t = max(0.0, min(1.0, 1.0 - dist / 0.75))
@@ -248,9 +260,15 @@ final class ArknightsSkinRenderer {
 
                 let frameImgA = animFrames[idxA]
                 let aspect = CGFloat(frameImgA.width) / CGFloat(max(1, frameImgA.height))
-                let targetH: CGFloat = 340.0 + focus * 208.0
+                let zoomMult = CGFloat(Self.centerScaleMultiplier)
+                // Because Arknights full-scene illustrations have vast outer background/summon rings around the character,
+                // scaling the stage height to `548 * zoomMult` (~756px at 1.38x) zooms in on the operator + core dynamic aura
+                // just like the in-game home screen assistant!
+                let baseStageH: CGFloat = 340.0 + focus * 208.0
+                let targetH: CGFloat = baseStageH * (1.0 + focus * (zoomMult - 1.0))
                 let targetW: CGFloat = targetH * aspect
-                let drawRect = CGRect(x: cx - targetW * 0.5, y: 240.0 - targetH * 0.5, width: targetW, height: targetH)
+                // Anchor slightly above true geometric center (`y = 248`) so the operator's face/upper body sits right in the 480px viewport
+                let drawRect = CGRect(x: cx - targetW * 0.5, y: 248.0 - targetH * 0.5, width: targetW, height: targetH)
                 drawCGImage(ctx, frameImgA, in: drawRect)
 
                 if !reducedMotion && idxA != idxB && blend > 0.02 {
