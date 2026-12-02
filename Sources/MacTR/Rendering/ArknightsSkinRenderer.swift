@@ -261,14 +261,19 @@ final class ArknightsSkinRenderer {
                 let frameImgA = animFrames[idxA]
                 let aspect = CGFloat(frameImgA.width) / CGFloat(max(1, frameImgA.height))
                 let zoomMult = CGFloat(Self.centerScaleMultiplier)
-                // Because Arknights full-scene illustrations have vast outer background/summon rings around the character,
-                // scaling the stage height to `548 * zoomMult` (~756px at 1.38x) zooms in on the operator + core dynamic aura
-                // just like the in-game home screen assistant!
-                let baseStageH: CGFloat = 340.0 + focus * 208.0
+                let baseStageH: CGFloat = 340.0 + focus * 185.0
                 let targetH: CGFloat = baseStageH * (1.0 + focus * (zoomMult - 1.0))
                 let targetW: CGFloat = targetH * aspect
-                // Anchor slightly above true geometric center (`y = 248`) so the operator's face/upper body sits right in the 480px viewport
-                let drawRect = CGRect(x: cx - targetW * 0.5, y: 248.0 - targetH * 0.5, width: targetW, height: targetH)
+
+                // Use per-skin `headAnchorRatio` so tall standing figures (like Phantom & Dusk whose heads are near the top of the frame)
+                // shift down when zoomed in, ensuring their head & hat are NEVER clipped off the top of the 480px screen!
+                let anchorRatio = CGFloat(skin.headAnchorRatio)
+                let desiredScreenHeadY: CGFloat = 138.0
+                let unzoomedTopY: CGFloat = 240.0 - targetH * 0.5
+                let headSafeTopY: CGFloat = desiredScreenHeadY - targetH * anchorRatio
+                let finalTopY: CGFloat = max(unzoomedTopY, headSafeTopY)
+
+                let drawRect = CGRect(x: cx - targetW * 0.5, y: finalTopY, width: targetW, height: targetH)
                 drawCGImage(ctx, frameImgA, in: drawRect)
 
                 if !reducedMotion && idxA != idxB && blend > 0.02 {
