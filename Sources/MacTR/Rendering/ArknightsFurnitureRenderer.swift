@@ -1,34 +1,28 @@
-// ArknightsFurnitureRenderer.swift — 1920 × 480 Arknights RIIC Dormitory & Furniture Showroom Renderer (罗德岛基建宿舍样板间展台)
-//
-// Features two authentic Rhodes Island RIIC Base Dormitory showcase modes:
-//   · Mode 1 (.panoramicShowroom): Dwell-and-Glide spotlight (~5.0s pause per dormitory theme, then smooth glide to next),
-//     featuring a 1180 × 436 wide panoramic dormitory room showcase on the left (`x: 28 .. 1220, y: 20 .. 460`) with glowing
-//     Orange/Gold Ambiance Score Badge (`★ 氛围值 5000`), `RIIC DORMITORY` status bar, and warm interior lighting vignette;
-//     paired with the Right RIIC Theme Specification & Furniture Manifest Panel (`x: 1244 .. 1896, y: 20 .. 460`) displaying
-//     Theme Name (`24pt heavy`), Event/Series tag, Total Ambiance Score (`5000 MAX`), Piece Count (`全套 N 件家具`),
-//     Official Theme Lore (`description`), Signature Furniture Pieces List (`核心陈设清单`), and Next Theme Preview Thumbnail.
-//   · Mode 2 (.dormitoryGrid): Two-row horizontal scrolling gallery (`colW = 616, cardH = 216`, 3 wide panoramic rooms per row
-//     × 2 rows = 6 full dormitory rooms visible at once), each with a floating glass footer bar showing Theme Name, `★ 5000 氛围`,
-//     and official theme description.
-//
-// @author liuyuxiang
+/**
+ * ArknightsFurnitureRenderer.swift — 1920 × 480 Arknights RIIC Base Furniture & Dormitory Showroom
+ *
+ * Re-architected for 100% pixel-sharp native resolution (`1:1` crisp rendering, zero blurry upscaling!):
+ *   · Why it was blurry before: PRTS panoramic dormitory thumbnails (`_6.png`) are `477 × 159` natively;
+ *     stretching one to `1180 × 436` (2.5x upscale) made it look blurry.
+ *   · Solution:
+ *     - Display the panoramic room preview at its **crisp 1:1 native pixel scale (`508 × 172`)** inside the Left RIIC Theme Master Dossier Card!
+ *     - Dedicate the Right Showcase Stage (`x: 604 .. 1904`) to the **6 Native High-Resolution (`226 × 169`) Individual Furniture Piece Illustrations**
+ *       of that theme (e.g. Guitars, Drum Kit, Amplifier, Sofa, Bar Counter, Capsule, Chandelier), each displayed on a luxury RIIC blueprint pedestal
+ *       with its own individual Ambiance Score (`★ +345`), placement category (`FLOOR / WALL / CEILING / CARPET`), and official item lore!
+ *   · Mode 2 (.dormitoryGrid):
+ *     - Two-Row Scrolling Gallery of `468 × 216` RIIC Dormitory Cards where every single panoramic room image is rendered at native `1:1` pixel size!
+ *
+ * @author liuyuxiang
+ */
 
 import AppKit
 import CoreGraphics
 import Foundation
 
-/**
- * Renderer for the Arknights RIIC Base Dormitory & Furniture Theme Showroom on the 1920 × 480 display.
- *
- * @author liuyuxiang
- */
 final class ArknightsFurnitureRenderer {
-    /**
-     * Display layout modes for the RIIC Dormitory & Furniture Showroom.
-     */
     enum LayoutMode: String, CaseIterable, Identifiable, Sendable {
-        case panoramicShowroom = "罗德岛基建样板间全景展台 (中央超大宿舍实景 + 氛围值/家具清单)"
-        case dormitoryGrid     = "基建宿舍主题双排长卷 (双排全景房间画廊)"
+        case panoramicShowroom = "罗德岛基建主题样板间 + 6大核心家具单品超清图鉴 (1:1原生锐度)"
+        case dormitoryGrid     = "基建宿舍主题双排画廊 (1:1原生尺寸全景宿舍卡)"
 
         var id: String {
             return rawValue
@@ -36,7 +30,7 @@ final class ArknightsFurnitureRenderer {
     }
 
     private var cycleCursor: Double = 0.0
-    private var gridScrollPx: Double = 0.0
+    private var scrollOffsetPx: Double = 0.0
     private var lastRenderTime: Double = 0.0
 
     static var layoutMode: LayoutMode {
@@ -84,116 +78,37 @@ final class ArknightsFurnitureRenderer {
         lastRenderTime = time
 
         let enabledSet = Self.enabledThemeIDs
-        let filtered = ArknightsFurnitureAsset.themes.filter { item in
-            return enabledSet.contains(item.id)
-        }
+        let filtered = ArknightsFurnitureAsset.themes.filter { enabledSet.contains($0.id) }
         let activeThemes = filtered.isEmpty ? ArknightsFurnitureAsset.themes : filtered
         guard !activeThemes.isEmpty else {
             return
         }
 
-        let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
-        if activeThemes.count > 1 && speed > 0.1 {
-            // At default speed 30.0, each cycle is 6.2s (~5.0s stationary dwell + 1.2s smooth glide)
-            let cyclesPerSec = speed / 186.0
-            cycleCursor = (cycleCursor + dt * cyclesPerSec).truncatingRemainder(dividingBy: Double(activeThemes.count))
-        }
+        drawRIICBlueprintBackdrop(ctx, activeIndex: Int(floor(cycleCursor)), time: time)
 
         if Self.layoutMode == .panoramicShowroom {
-            drawPanoramicShowroomMode(ctx, themes: activeThemes, time: time, reducedMotion: reducedMotion)
+            drawCrispThemeAndPiecesShowroom(ctx, themes: activeThemes, dt: dt, time: time, reducedMotion: reducedMotion)
         } else {
-            drawDormitoryGridMode(ctx, themes: activeThemes, dt: dt, speed: speed, time: time, reducedMotion: reducedMotion)
+            drawNativeScaleDormitoryGrid(ctx, themes: activeThemes, dt: dt, time: time, reducedMotion: reducedMotion)
         }
     }
 
-    // MARK: - Mode 1: 1920 × 480 RIIC Dormitory Panoramic Showroom
+    // MARK: - 1. Official Arknights Backdrop + RIIC Architectural Grid
 
-    private func drawPanoramicShowroomMode(_ ctx: CGContext, themes: [ArknightsFurnitureAsset.FurnitureThemeItem],
-                                           time: Double, reducedMotion: Bool) {
-        let count = themes.count
-        let baseIdx = ((Int(floor(cycleCursor)) % count) + count) % count
-        let nextIdx = (baseIdx + 1) % count
-        let rawPhase = cycleCursor - floor(cycleCursor)
-
-        // Dwell-and-Glide easing: pauses ~5.0s (first 80% of cycle), then glides smoothly during final 20%
-        let dwellRatio: Double = 0.80
-        let easedFrac: Double
-        if rawPhase < dwellRatio {
-            easedFrac = 0.0
-        } else {
-            let t = (rawPhase - dwellRatio) / (1.0 - dwellRatio)
-            easedFrac = t * t * (3.0 - 2.0 * t)
-        }
-
-        let currentTheme = themes[baseIdx]
-        let nextTheme = themes[nextIdx]
-
-        // 1. Background: Subtle darkened panoramic room ambiance + RIIC architectural blueprint lines
-        drawRIICBlueprintBackdrop(ctx, currentTheme: currentTheme, nextTheme: nextTheme, transitionFrac: easedFrac, index: baseIdx, time: time)
-
-        // 2. Center-Left Panoramic Dormitory Room Showcase (`x: 28 .. 1220, y: 20 .. 460`)
-        let showcaseOuterRect = CGRect(x: 28, y: 20, width: 1192, height: 440)
-        drawPanoramicDormitoryShowcase(ctx,
-                                       currentTheme: currentTheme,
-                                       nextTheme: nextTheme,
-                                       transitionFrac: easedFrac,
-                                       themeIndex: baseIdx,
-                                       totalCount: count,
-                                       outerRect: showcaseOuterRect,
-                                       time: time,
-                                       reducedMotion: reducedMotion)
-
-        // 3. Right RIIC Theme Specification & Furniture Manifest Panel (`x: 1244 .. 1896, y: 20 .. 460`)
-        let manifestRect = CGRect(x: 1244, y: 20, width: 652, height: 440)
-        let activeDisplayTheme = easedFrac > 0.55 ? nextTheme : currentTheme
-        let previewNextTheme = easedFrac > 0.55 ? themes[(nextIdx + 1) % count] : nextTheme
-        let displayIdx = easedFrac > 0.55 ? nextIdx : baseIdx
-        drawRIICManifestPanel(ctx,
-                              theme: activeDisplayTheme,
-                              nextTheme: previewNextTheme,
-                              themeIndex: displayIdx,
-                              totalCount: count,
-                              transitionFrac: easedFrac,
-                              rect: manifestRect,
-                              time: time,
-                              reducedMotion: reducedMotion)
-    }
-
-    // MARK: - RIIC Base Architectural Blueprint Backdrop
-
-    private func drawRIICBlueprintBackdrop(_ ctx: CGContext,
-                                           currentTheme: ArknightsFurnitureAsset.FurnitureThemeItem,
-                                           nextTheme: ArknightsFurnitureAsset.FurnitureThemeItem,
-                                           transitionFrac: Double,
-                                           index: Int,
-                                           time: Double) {
+    private func drawRIICBlueprintBackdrop(_ ctx: CGContext, activeIndex: Int, time: Double) {
         let fullRect = CGRect(x: 0, y: 0, width: 1920, height: 480)
-
-        // Base room wallpaper / panoramic ambiance layer
-        if RoomAsset.count > 0 {
-            let roomImg = RoomAsset.images[index % RoomAsset.count]
-            drawCGImage(ctx, roomImg, in: fullRect)
-            ctx.saveGState()
-            ctx.setAlpha(0.76)
-            drawCGImage(ctx, currentTheme.bannerImage, in: fullRect)
-            ctx.restoreGState()
-        } else {
-            drawCGImage(ctx, currentTheme.bannerImage, in: fullRect)
+        let uiThemes = ArknightsSkinAsset.uiThemes
+        if !uiThemes.isEmpty {
+            let bgImg = uiThemes[activeIndex % uiThemes.count].image
+            drawCGImage(ctx, bgImg, in: fullRect)
         }
 
-        if transitionFrac > 0.01 && currentTheme.id != nextTheme.id {
-            ctx.saveGState()
-            ctx.setAlpha(CGFloat(transitionFrac * 0.76))
-            drawCGImage(ctx, nextTheme.bannerImage, in: fullRect)
-            ctx.restoreGState()
-        }
-
-        // Dark obsidian-slate RIIC architectural wash so foreground panels pop with high contrast
-        let topWash = CGColor(red: 0.04, green: 0.05, blue: 0.07, alpha: 0.86)
-        let midWash = CGColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 0.80)
-        let botWash = CGColor(red: 0.03, green: 0.04, blue: 0.06, alpha: 0.90)
+        // Rich dark architectural slate-navy veil so orange/gold RIIC badges & crisp white furniture illustrations pop
+        let topCol = CGColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 0.86)
+        let midCol = CGColor(red: 0.04, green: 0.05, blue: 0.07, alpha: 0.82)
+        let botCol = CGColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 0.88)
         if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                 colors: [topWash, midWash, botWash] as CFArray,
+                                 colors: [topCol, midCol, botCol] as CFArray,
                                  locations: [0.0, 0.5, 1.0]) {
             ctx.drawLinearGradient(grad,
                                    start: CGPoint(x: 0, y: 0),
@@ -201,684 +116,437 @@ final class ArknightsFurnitureRenderer {
                                    options: [])
         }
 
-        // Architectural blueprint grid lines
-        let gridStroke = CGColor(red: 0.96, green: 0.68, blue: 0.22, alpha: 0.055)
-        ctx.setStrokeColor(gridStroke)
-        ctx.setLineWidth(1.0)
-        var gx: CGFloat = 0.0
-        while gx <= 1920.0 {
-            ctx.move(to: CGPoint(x: gx, y: 0))
-            ctx.addLine(to: CGPoint(x: gx, y: 480))
-            gx += 48.0
+        // Subtle RIIC architectural blueprint grid lines
+        let gridCol = CGColor(red: 0.96, green: 0.68, blue: 0.22, alpha: 0.045)
+        for gx in stride(from: 60, to: 1920, by: 120) {
+            Draw.line(ctx, from: CGPoint(x: gx, y: 0), to: CGPoint(x: gx, y: 480), color: gridCol, width: 1.0)
         }
-        var gy: CGFloat = 0.0
-        while gy <= 480.0 {
-            ctx.move(to: CGPoint(x: 0, y: gy))
-            ctx.addLine(to: CGPoint(x: 1920, y: gy))
-            gy += 48.0
+        for gy in stride(from: 60, to: 480, by: 120) {
+            Draw.line(ctx, from: CGPoint(x: 0, y: gy), to: CGPoint(x: 1920, y: gy), color: gridCol, width: 1.0)
         }
-        ctx.strokePath()
-
-        // Diagonal RIIC hazard / blueprint measurement lines in margins
-        let blueprintGold = CGColor(red: 0.98, green: 0.72, blue: 0.24, alpha: 0.16)
-        Draw.line(ctx, from: CGPoint(x: 14, y: 8), to: CGPoint(x: 1906, y: 8), color: blueprintGold, width: 1.0)
-        Draw.line(ctx, from: CGPoint(x: 14, y: 472), to: CGPoint(x: 1906, y: 472), color: blueprintGold, width: 1.0)
-
-        // Subtle watermark header in top architectural margin
-        Draw.text(ctx, "RIIC // DORMITORY AMBIANCE ARCHIVE · RHODES ISLAND BASE INFRASTRUCTURE",
-                  x: 32, y: 4,
-                  font: .monospacedSystemFont(ofSize: 9.5, weight: .bold),
-                  color: CGColor(red: 0.96, green: 0.74, blue: 0.34, alpha: 0.42))
     }
 
-    // MARK: - Center-Left Panoramic Dormitory Room Showcase (`x: 28 .. 1220, y: 20 .. 460`)
+    // MARK: - 2. Mode 1: Left 1:1 Native Room Dossier (`556 px`) + Right 3×2 High-Res Furniture Piece Catalog (`1296 px`)
 
-    private func drawPanoramicDormitoryShowcase(_ ctx: CGContext,
-                                                currentTheme: ArknightsFurnitureAsset.FurnitureThemeItem,
-                                                nextTheme: ArknightsFurnitureAsset.FurnitureThemeItem,
-                                                transitionFrac: Double,
-                                                themeIndex: Int,
-                                                totalCount: Int,
-                                                outerRect: CGRect,
-                                                time: Double,
-                                                reducedMotion: Bool) {
-        let cornerRadius: CGFloat = 12.0
-        let outerPath = CGPath(roundedRect: outerRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+    private func drawCrispThemeAndPiecesShowroom(_ ctx: CGContext,
+                                                 themes: [ArknightsFurnitureAsset.FurnitureThemeItem],
+                                                 dt: Double,
+                                                 time: Double,
+                                                 reducedMotion: Bool) {
+        let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
+        if themes.count > 1 && speed > 0.1 {
+            let cyclesPerSec = speed / 180.0
+            cycleCursor = (cycleCursor + dt * cyclesPerSec).truncatingRemainder(dividingBy: Double(themes.count))
+        }
 
-        let goldAccent = CGColor(red: 0.99, green: 0.74, blue: 0.22, alpha: 1.0)
-        let orangeGlow = CGColor(red: 0.98, green: 0.54, blue: 0.12, alpha: 0.85)
-
-        // Outer dark metallic housing fill
-        ctx.saveGState()
-        ctx.addPath(outerPath)
-        ctx.clip()
-        ctx.setFillColor(CGColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 0.96))
-        ctx.fill(outerRect)
-
-        // Inner wide panoramic dormitory room render (`1180 × 436`)
-        let roomRect = CGRect(x: outerRect.minX + 6.0, y: outerRect.minY + 2.0, width: 1180.0, height: 436.0)
-        let roomPath = CGPath(roundedRect: roomRect, cornerWidth: 9.0, cornerHeight: 9.0, transform: nil)
-        ctx.saveGState()
-        ctx.addPath(roomPath)
-        ctx.clip()
-
-        // Smooth horizontal Dwell-and-Glide slide inside the 1180×436 viewport
-        if transitionFrac <= 0.001 || currentTheme.id == nextTheme.id {
-            // Subtle breathing camera pan when dwelling
-            let panX: CGFloat = reducedMotion ? 0.0 : CGFloat(sin(time * 0.45) * 6.0)
-            let expandedRect = roomRect.insetBy(dx: -8.0, dy: -3.0).offsetBy(dx: panX, dy: 0.0)
-            drawCGImage(ctx, currentTheme.bannerImage, in: expandedRect)
+        let baseIdx = Int(floor(cycleCursor)) % themes.count
+        let rawPhase = cycleCursor - floor(cycleCursor)
+        let dwellRatio: Double = 0.80
+        let frac: Double
+        if rawPhase < dwellRatio {
+            frac = 0.0
         } else {
-            let slideOffset = CGFloat(transitionFrac) * roomRect.width
-            let currRect = roomRect.offsetBy(dx: -slideOffset, dy: 0.0)
-            let nxtRect = roomRect.offsetBy(dx: roomRect.width - slideOffset, dy: 0.0)
-            drawCGImage(ctx, currentTheme.bannerImage, in: currRect)
-            drawCGImage(ctx, nextTheme.bannerImage, in: nxtRect)
-
-            // Glowing vertical laser scan seam between sliding rooms
-            let seamX = roomRect.maxX - slideOffset
-            Draw.line(ctx,
-                      from: CGPoint(x: seamX, y: roomRect.minY),
-                      to: CGPoint(x: seamX, y: roomRect.maxY),
-                      color: goldAccent,
-                      width: 2.5)
+            let u = (rawPhase - dwellRatio) / (1.0 - dwellRatio)
+            frac = u * u * (3.0 - 2.0 * u)
         }
 
-        // Subtle warm interior lighting vignette at top and bottom of the room render
-        let topVig = CGColor(red: 0.04, green: 0.04, blue: 0.06, alpha: 0.62)
-        let clearMid = CGColor(red: 0.98, green: 0.76, blue: 0.36, alpha: 0.03)
-        let botVig = CGColor(red: 0.03, green: 0.03, blue: 0.05, alpha: 0.74)
-        if let vigGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                    colors: [topVig, clearMid, clearMid, botVig] as CFArray,
-                                    locations: [0.0, 0.16, 0.78, 1.0]) {
-            ctx.drawLinearGradient(vigGrad,
-                                   start: CGPoint(x: roomRect.midX, y: roomRect.minY),
-                                   end: CGPoint(x: roomRect.midX, y: roomRect.maxY),
-                                   options: [])
-        }
+        let currTheme = themes[baseIdx]
+        let nextTheme = themes[(baseIdx + 1) % themes.count]
+        let shownTheme = frac < 0.5 ? currTheme : nextTheme
+        let shownIdx = frac < 0.5 ? baseIdx : ((baseIdx + 1) % themes.count)
+        let contentAlpha: CGFloat = frac == 0.0 ? 1.0 : CGFloat(abs(frac - 0.5) * 2.0)
 
-        // Warm interior ceiling spotlight glow in the upper center
-        let warmCore = CGColor(red: 1.00, green: 0.84, blue: 0.44, alpha: 0.14)
-        let warmEdge = CGColor(red: 1.00, green: 0.72, blue: 0.24, alpha: 0.0)
-        if let spotGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                     colors: [warmCore, warmEdge] as CFArray,
-                                     locations: [0.0, 1.0]) {
-            let lightCenter = CGPoint(x: roomRect.midX, y: roomRect.minY + 40.0)
-            ctx.drawRadialGradient(spotGrad,
-                                   startCenter: lightCenter, startRadius: 10.0,
-                                   endCenter: lightCenter, endRadius: 360.0,
-                                   options: [])
-        }
-
-        let displayedTheme = transitionFrac > 0.55 ? nextTheme : currentTheme
-        let displayedIdx = transitionFrac > 0.55 ? ((themeIndex + 1) % totalCount) : themeIndex
-
-        // Top-Left `RIIC DORMITORY` architectural status bar overlay
-        let statusBarRect = CGRect(x: roomRect.minX + 14.0, y: roomRect.minY + 12.0, width: 356.0, height: 32.0)
-        let statusBarPath = CGPath(roundedRect: statusBarRect, cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
-        ctx.setFillColor(CGColor(red: 0.06, green: 0.07, blue: 0.10, alpha: 0.86))
-        ctx.addPath(statusBarPath)
-        ctx.fillPath()
-        ctx.setStrokeColor(goldAccent.copy(alpha: 0.65) ?? goldAccent)
-        ctx.setLineWidth(1.1)
-        ctx.addPath(statusBarPath)
-        ctx.strokePath()
-
-        // Glowing amber status indicator dot
-        let pulseAlpha: CGFloat = reducedMotion ? 0.95 : CGFloat(0.65 + 0.35 * (sin(time * 3.2) * 0.5 + 0.5))
-        ctx.setFillColor(CGColor(red: 1.00, green: 0.72, blue: 0.18, alpha: pulseAlpha))
-        ctx.fillEllipse(in: CGRect(x: statusBarRect.minX + 11.0, y: statusBarRect.midY - 4.5, width: 9.0, height: 9.0))
-
-        Draw.text(ctx, "RIIC DORMITORY // 0\(displayedIdx % 4 + 1) 号基建宿舍实景",
-                  x: Int(statusBarRect.minX + 26.0), y: Int(statusBarRect.minY + 8.0),
-                  font: .monospacedDigitSystemFont(ofSize: 12.0, weight: .bold),
-                  color: CGColor(red: 0.96, green: 0.95, blue: 0.90, alpha: 0.98))
-
-        // Top-Right Glowing Orange/Gold Ambiance Score Badge (`★ 氛围值 5000`)
-        let badgeW: CGFloat = 178.0
-        let badgeH: CGFloat = 36.0
-        let badgeRect = CGRect(x: roomRect.maxX - badgeW - 14.0, y: roomRect.minY + 12.0, width: badgeW, height: badgeH)
-        let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 8.0, cornerHeight: 8.0, transform: nil)
-
-        // Outer amber halo behind the Ambiance Score Badge
-        let haloRect = badgeRect.insetBy(dx: -4.0, dy: -4.0)
-        let haloPath = CGPath(roundedRect: haloRect, cornerWidth: 10.0, cornerHeight: 10.0, transform: nil)
-        ctx.setFillColor(CGColor(red: 1.00, green: 0.62, blue: 0.12, alpha: 0.24))
-        ctx.addPath(haloPath)
-        ctx.fillPath()
-
-        let badgeTop = CGColor(red: 0.98, green: 0.62, blue: 0.12, alpha: 0.96)
-        let badgeBot = CGColor(red: 0.82, green: 0.38, blue: 0.06, alpha: 0.96)
         ctx.saveGState()
-        ctx.addPath(badgePath)
-        ctx.clip()
-        if let bGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                  colors: [badgeTop, badgeBot] as CFArray,
-                                  locations: [0.0, 1.0]) {
-            ctx.drawLinearGradient(bGrad,
-                                   start: CGPoint(x: badgeRect.minX, y: badgeRect.minY),
-                                   end: CGPoint(x: badgeRect.maxX, y: badgeRect.maxY),
-                                   options: [])
+        ctx.setAlpha(max(0.15, contentAlpha))
+
+        // ── A. Left RIIC Dormitory Master Dossier Card (`x: 20 .. 584, y: 14 .. 466`) ──
+        // Renders the panoramic room image at its exact 1:1 native pixel resolution (`536 × 178`), so it is 100% razor-sharp!
+        let leftRect = CGRect(x: 20, y: 14, width: 564, height: 452)
+        drawLeftNativeRoomDossier(ctx,
+                                  theme: shownTheme,
+                                  themeIndex: shownIdx,
+                                  totalThemes: themes.count,
+                                  rect: leftRect,
+                                  rawPhase: rawPhase)
+
+        // ── B. Right 3 × 2 High-Resolution Furniture Piece Showcase Grid (`x: 600 .. 1900, y: 14 .. 466`) ──
+        // Displays the 6 signature furniture pieces of this theme using their crisp native `226 × 169` transparent PNG illustrations!
+        let gridStartX: CGFloat = 602.0
+        let cardW: CGFloat = 422.0
+        let cardH: CGFloat = 218.0
+        let gapX: CGFloat = 16.0
+        let gapY: CGFloat = 16.0
+
+        let pieces = shownTheme.pieces
+        for slot in 0..<min(6, pieces.count) {
+            let col = slot % 3
+            let row = slot / 3
+            let px = gridStartX + CGFloat(col) * (cardW + gapX)
+            let py = 14.0 + CGFloat(row) * (cardH + gapY)
+            let pieceRect = CGRect(x: px, y: py, width: cardW, height: cardH)
+            drawCrispFurniturePieceCard(ctx,
+                                        piece: pieces[slot],
+                                        themeName: shownTheme.name,
+                                        slotIndex: slot,
+                                        rect: pieceRect,
+                                        time: time,
+                                        reducedMotion: reducedMotion)
         }
-        ctx.restoreGState()
-
-        ctx.setStrokeColor(CGColor(red: 1.00, green: 0.90, blue: 0.58, alpha: 0.95))
-        ctx.setLineWidth(1.5)
-        ctx.addPath(badgePath)
-        ctx.strokePath()
-
-        Draw.centeredText(ctx, "★ 氛围值 \(displayedTheme.comfort)",
-                          cx: Int(badgeRect.midX), y: Int(badgeRect.minY + 8.0),
-                          font: .monospacedDigitSystemFont(ofSize: 15.0, weight: .heavy),
-                          color: CGColor(red: 1.00, green: 0.98, blue: 0.92, alpha: 1.0))
-
-        // Bottom-Left Floating Architectural Caption Strip inside the Panoramic Viewport
-        let footerRect = CGRect(x: roomRect.minX + 14.0, y: roomRect.maxY - 46.0, width: roomRect.width - 28.0, height: 34.0)
-        let footerPath = CGPath(roundedRect: footerRect, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
-        ctx.setFillColor(CGColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 0.82))
-        ctx.addPath(footerPath)
-        ctx.fillPath()
-        ctx.setStrokeColor(goldAccent.copy(alpha: 0.45) ?? goldAccent)
-        ctx.setLineWidth(1.0)
-        ctx.addPath(footerPath)
-        ctx.strokePath()
-
-        Draw.text(ctx, "THEME // \(displayedTheme.name)",
-                  x: Int(footerRect.minX + 14.0), y: Int(footerRect.minY + 8.0),
-                  font: .systemFont(ofSize: 14.0, weight: .heavy),
-                  color: goldAccent)
-
-        let subInfo = truncateText("\(displayedTheme.subName)  ·  全套 \(displayedTheme.pieceCount) 件陈设家具",
-                                   maxWidth: 680.0,
-                                   font: .systemFont(ofSize: 12.0, weight: .semibold))
-        Draw.text(ctx, subInfo,
-                  x: Int(footerRect.minX + 270.0), y: Int(footerRect.minY + 9.0),
-                  font: .systemFont(ofSize: 12.0, weight: .semibold),
-                  color: CGColor(red: 0.88, green: 0.90, blue: 0.94, alpha: 0.94))
-
-        let idxCounter = String(format: "%02d / %02d", displayedIdx + 1, totalCount)
-        Draw.text(ctx, idxCounter,
-                  x: Int(footerRect.maxX - 68.0), y: Int(footerRect.minY + 9.0),
-                  font: .monospacedDigitSystemFont(ofSize: 12.0, weight: .bold),
-                  color: CGColor(red: 0.98, green: 0.82, blue: 0.44, alpha: 0.95))
 
         ctx.restoreGState()
-        ctx.restoreGState()
-
-        // Ornate Rhodes Island RIIC architectural double frame + corner brackets around `outerRect`
-        ctx.setStrokeColor(goldAccent.copy(alpha: 0.78) ?? goldAccent)
-        ctx.setLineWidth(1.8)
-        ctx.addPath(outerPath)
-        ctx.strokePath()
-
-        drawCornerBrackets(ctx, rect: outerRect.insetBy(dx: 3.0, dy: 3.0), length: 18.0, color: orangeGlow, lineWidth: 2.4)
     }
 
-    // MARK: - Right RIIC Theme Specification & Furniture Manifest Panel (`x: 1244 .. 1896, y: 20 .. 460`)
-
-    private func drawRIICManifestPanel(_ ctx: CGContext,
-                                       theme: ArknightsFurnitureAsset.FurnitureThemeItem,
-                                       nextTheme: ArknightsFurnitureAsset.FurnitureThemeItem,
-                                       themeIndex: Int,
-                                       totalCount: Int,
-                                       transitionFrac: Double,
-                                       rect: CGRect,
-                                       time: Double,
-                                       reducedMotion: Bool) {
+    private func drawLeftNativeRoomDossier(_ ctx: CGContext,
+                                           theme: ArknightsFurnitureAsset.FurnitureThemeItem,
+                                           themeIndex: Int,
+                                           totalThemes: Int,
+                                           rect: CGRect,
+                                           rawPhase: Double) {
         let cornerRadius: CGFloat = 12.0
-        let panelPath = CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
-
-        let goldAccent = CGColor(red: 0.99, green: 0.75, blue: 0.24, alpha: 1.0)
-        let amberSoft = CGColor(red: 0.96, green: 0.84, blue: 0.56, alpha: 0.95)
-        let cyanTag = CGColor(red: 0.38, green: 0.82, blue: 0.96, alpha: 1.0)
+        let cardPath = CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+        let riicGold = CGColor(red: 0.98, green: 0.72, blue: 0.22, alpha: 1.0)
+        let riicAmber = CGColor(red: 0.94, green: 0.56, blue: 0.14, alpha: 1.0)
 
         ctx.saveGState()
-        ctx.addPath(panelPath)
+        ctx.addPath(cardPath)
         ctx.clip()
 
-        // 1. Rich dark tactical glass surface
-        let bgTop = CGColor(red: 0.08, green: 0.09, blue: 0.13, alpha: 0.95)
-        let bgBot = CGColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 0.97)
-        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                 colors: [bgTop, bgBot] as CFArray,
-                                 locations: [0.0, 1.0]) {
-            ctx.drawLinearGradient(grad,
-                                   start: CGPoint(x: rect.minX, y: rect.minY),
-                                   end: CGPoint(x: rect.maxX, y: rect.maxY),
+        // Dark obsidian-slate card fill
+        let cTop = CGColor(red: 0.11, green: 0.12, blue: 0.16, alpha: 0.95)
+        let cBot = CGColor(red: 0.07, green: 0.08, blue: 0.11, alpha: 0.98)
+        if let cg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                               colors: [cTop, cBot] as CFArray,
+                               locations: [0.0, 1.0]) {
+            ctx.drawLinearGradient(cg,
+                                   start: CGPoint(x: rect.midX, y: rect.minY),
+                                   end: CGPoint(x: rect.midX, y: rect.maxY),
                                    options: [])
         }
 
-        // Top gold RIIC header strip
-        let headerStrip = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: 4.0)
-        ctx.setFillColor(goldAccent)
-        ctx.fill(headerStrip)
+        // 1. Top Header Bar (`RIIC DORMITORY // 样板间全景总览`)
+        Draw.text(ctx, String(format: "RIIC DORMITORY // SET %02d OF %02d", themeIndex + 1, totalThemes),
+                  x: Int(rect.minX + 16), y: Int(rect.minY + 14),
+                  font: .monospacedDigitSystemFont(ofSize: 11.0, weight: .bold),
+                  color: riicGold)
 
-        let padX = rect.minX + 22.0
-        let contentW = rect.width - 44.0
-
-        // 2. Top Series / Event Tag Pill + Archive Code
-        let seriesPillW = min(contentW - 110.0, CGFloat(theme.subName.count) * 9.5 + 24.0)
-        let seriesPill = CGRect(x: padX, y: rect.minY + 16.0, width: max(180.0, seriesPillW), height: 22.0)
-        let seriesPath = CGPath(roundedRect: seriesPill, cornerWidth: 5.0, cornerHeight: 5.0, transform: nil)
-        ctx.setFillColor(CGColor(red: 0.98, green: 0.68, blue: 0.16, alpha: 0.16))
-        ctx.addPath(seriesPath)
+        // Glowing Orange-Gold Ambiance Score Pill at Top Right (`★ 氛围值 5000`)
+        let ambPill = CGRect(x: rect.maxX - 144, y: rect.minY + 10, width: 128, height: 24)
+        let ambPath = CGPath(roundedRect: ambPill, cornerWidth: 6, cornerHeight: 6, transform: nil)
+        ctx.setFillColor(riicAmber)
+        ctx.addPath(ambPath)
         ctx.fillPath()
-        ctx.setStrokeColor(goldAccent.copy(alpha: 0.65) ?? goldAccent)
-        ctx.setLineWidth(1.0)
-        ctx.addPath(seriesPath)
+        Draw.centeredText(ctx, "★ 氛围值 \(theme.comfort)",
+                          cx: Int(ambPill.midX), y: Int(ambPill.minY + 4),
+                          font: .systemFont(ofSize: 12.0, weight: .heavy),
+                          color: CGColor(red: 0.08, green: 0.06, blue: 0.04, alpha: 1.0))
+
+        // 2. Native 1:1 Panoramic Room Viewport (`width: 532, height: 178` — matches the native 477×159 source without blurry stretching!)
+        let panoRect = CGRect(x: rect.minX + 16, y: rect.minY + 42, width: 532, height: 178)
+        let panoPath = CGPath(roundedRect: panoRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
+        ctx.saveGState()
+        ctx.interpolationQuality = .high
+        ctx.addPath(panoPath)
+        ctx.clip()
+        drawCGImage(ctx, theme.bannerImage, in: panoRect)
+        ctx.restoreGState()
+
+        ctx.setStrokeColor(riicGold.copy(alpha: 0.75) ?? riicGold)
+        ctx.setLineWidth(1.5)
+        ctx.addPath(panoPath)
         ctx.strokePath()
 
-        let subLabel = truncateText(theme.subName, maxWidth: seriesPill.width - 16.0, font: .systemFont(ofSize: 11.0, weight: .bold))
-        Draw.text(ctx, subLabel,
-                  x: Int(seriesPill.minX + 8.0), y: Int(seriesPill.minY + 4.0),
-                  font: .systemFont(ofSize: 11.0, weight: .bold),
-                  color: goldAccent)
+        // 3. Theme Title & Origin Series Badge (`y: 232 .. 285`)
+        Draw.text(ctx, theme.subName,
+                  x: Int(rect.minX + 16), y: Int(rect.minY + 230),
+                  font: .systemFont(ofSize: 11.5, weight: .bold),
+                  color: CGColor(red: 0.46, green: 0.82, blue: 0.96, alpha: 0.95))
 
-        Draw.text(ctx, "RIIC-SET-\(String(format: "%02d", themeIndex + 1))",
-                  x: Int(rect.maxX - 104.0), y: Int(rect.minY + 20.0),
-                  font: .monospacedDigitSystemFont(ofSize: 11.0, weight: .bold),
-                  color: CGColor(red: 0.64, green: 0.68, blue: 0.76, alpha: 0.85))
-
-        // 3. Theme Name (`24pt heavy`)
-        let titleStr = truncateText(theme.name, maxWidth: contentW, font: .systemFont(ofSize: 24.0, weight: .heavy))
+        let titleStr = truncateText(theme.name, maxWidth: rect.width - 32, font: .systemFont(ofSize: 24.0, weight: .heavy))
         Draw.text(ctx, titleStr,
-                  x: Int(padX), y: Int(rect.minY + 46.0),
+                  x: Int(rect.minX + 16), y: Int(rect.minY + 250),
                   font: .systemFont(ofSize: 24.0, weight: .heavy),
                   color: CGColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 1.0))
 
-        // 4. Total Ambiance Score (`5000 MAX`) & Piece Count (`全套 N 件家具`) Badges
-        let statY = rect.minY + 84.0
-        let ambBox = CGRect(x: padX, y: statY, width: 204.0, height: 34.0)
-        let ambPath = CGPath(roundedRect: ambBox, cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
-        ctx.setFillColor(CGColor(red: 0.24, green: 0.16, blue: 0.06, alpha: 0.92))
-        ctx.addPath(ambPath)
+        // 4. Stats Pills (`全套 N 件家具` + `宿舍心情恢复 +2.0/h`)
+        let statY = rect.minY + 286.0
+        let pill1 = CGRect(x: rect.minX + 16, y: statY, width: 132, height: 24)
+        ctx.setFillColor(CGColor(red: 0.16, green: 0.20, blue: 0.26, alpha: 0.92))
+        ctx.addPath(CGPath(roundedRect: pill1, cornerWidth: 5, cornerHeight: 5, transform: nil))
         ctx.fillPath()
-        ctx.setStrokeColor(goldAccent.copy(alpha: 0.85) ?? goldAccent)
-        ctx.setLineWidth(1.2)
-        ctx.addPath(ambPath)
-        ctx.strokePath()
+        Draw.centeredText(ctx, "全套 \(theme.pieceCount) 件陈设家具",
+                          cx: Int(pill1.midX), y: Int(pill1.minY + 4),
+                          font: .systemFont(ofSize: 11.5, weight: .semibold),
+                          color: CGColor(red: 0.88, green: 0.92, blue: 0.98, alpha: 1.0))
 
-        Draw.text(ctx, "★ 氛围值 \(theme.comfort) MAX",
-                  x: Int(ambBox.minX + 12.0), y: Int(ambBox.minY + 8.0),
-                  font: .monospacedDigitSystemFont(ofSize: 13.5, weight: .heavy),
-                  color: goldAccent)
-
-        let pieceBox = CGRect(x: ambBox.maxX + 12.0, y: statY, width: 172.0, height: 34.0)
-        let piecePath = CGPath(roundedRect: pieceBox, cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
-        ctx.setFillColor(CGColor(red: 0.08, green: 0.15, blue: 0.22, alpha: 0.90))
-        ctx.addPath(piecePath)
+        let pill2 = CGRect(x: pill1.maxX + 10, y: statY, width: 156, height: 24)
+        ctx.setFillColor(CGColor(red: 0.22, green: 0.18, blue: 0.10, alpha: 0.92))
+        ctx.addPath(CGPath(roundedRect: pill2, cornerWidth: 5, cornerHeight: 5, transform: nil))
         ctx.fillPath()
-        ctx.setStrokeColor(cyanTag.copy(alpha: 0.70) ?? cyanTag)
-        ctx.setLineWidth(1.1)
-        ctx.addPath(piecePath)
-        ctx.strokePath()
+        Draw.centeredText(ctx, "干员心情恢复 +2.0 / h",
+                          cx: Int(pill2.midX), y: Int(pill2.minY + 4),
+                          font: .systemFont(ofSize: 11.5, weight: .semibold),
+                          color: riicGold)
 
-        Draw.text(ctx, "全套 \(theme.pieceCount) 件家具",
-                  x: Int(pieceBox.minX + 14.0), y: Int(pieceBox.minY + 8.0),
-                  font: .systemFont(ofSize: 13.0, weight: .bold),
-                  color: cyanTag)
-
-        let recoveryBox = CGRect(x: pieceBox.maxX + 12.0, y: statY, width: contentW - 400.0, height: 34.0)
-        let recoveryPath = CGPath(roundedRect: recoveryBox, cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
-        ctx.setFillColor(CGColor(red: 0.11, green: 0.13, blue: 0.18, alpha: 0.90))
-        ctx.addPath(recoveryPath)
-        ctx.fillPath()
-        ctx.setStrokeColor(CGColor(red: 0.45, green: 0.50, blue: 0.60, alpha: 0.55))
-        ctx.setLineWidth(1.0)
-        ctx.addPath(recoveryPath)
-        ctx.strokePath()
-
-        Draw.centeredText(ctx, "心情恢复 +2.0/h",
-                          cx: Int(recoveryBox.midX), y: Int(recoveryBox.minY + 9.0),
-                          font: .monospacedDigitSystemFont(ofSize: 12.0, weight: .semibold),
-                          color: CGColor(red: 0.84, green: 0.88, blue: 0.94, alpha: 0.92))
-
-        // 5. Official Theme Lore (`description`) in an architectural quote box
-        let loreBoxY = rect.minY + 128.0
-        let loreBoxH: CGFloat = 76.0
-        let loreBoxRect = CGRect(x: padX, y: loreBoxY, width: contentW, height: loreBoxH)
-        let loreBoxPath = CGPath(roundedRect: loreBoxRect, cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
-        ctx.setFillColor(CGColor(red: 0.10, green: 0.12, blue: 0.16, alpha: 0.85))
-        ctx.addPath(loreBoxPath)
+        // 5. Official Theme Lore Box (`y: 320 .. 400`)
+        let descBox = CGRect(x: rect.minX + 16, y: rect.minY + 320, width: rect.width - 32, height: 76)
+        ctx.setFillColor(CGColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 0.82))
+        ctx.addPath(CGPath(roundedRect: descBox, cornerWidth: 6, cornerHeight: 6, transform: nil))
         ctx.fillPath()
         Draw.line(ctx,
-                  from: CGPoint(x: loreBoxRect.minX, y: loreBoxRect.minY + 4.0),
-                  to: CGPoint(x: loreBoxRect.minX, y: loreBoxRect.maxY - 4.0),
-                  color: goldAccent,
+                  from: CGPoint(x: descBox.minX, y: descBox.minY + 4),
+                  to: CGPoint(x: descBox.minX, y: descBox.maxY - 4),
+                  color: riicGold,
                   width: 3.0)
 
-        let loreLines = wrapText(theme.description, maxWidth: contentW - 24.0, font: .systemFont(ofSize: 12.5, weight: .medium), maxLines: 3)
-        for (idx, line) in loreLines.enumerated() {
+        let descLines = wrapText(theme.description, maxWidth: descBox.width - 22, font: .systemFont(ofSize: 12.5, weight: .regular), maxLines: 3)
+        for (idx, line) in descLines.enumerated() {
             Draw.text(ctx, line,
-                      x: Int(loreBoxRect.minX + 12.0), y: Int(loreBoxRect.minY + 9.0 + CGFloat(idx) * 20.0),
-                      font: .systemFont(ofSize: 12.5, weight: .medium),
-                      color: CGColor(red: 0.88, green: 0.90, blue: 0.94, alpha: 0.95))
+                      x: Int(descBox.minX + 12), y: Int(descBox.minY + 10 + CGFloat(idx) * 19.0),
+                      font: .systemFont(ofSize: 12.5, weight: .regular),
+                      color: CGColor(red: 0.84, green: 0.86, blue: 0.90, alpha: 0.95))
         }
 
-        // 6. Signature Furniture Pieces List (`核心陈设清单`) in sleek tactical tags
-        let manifestHeaderY = loreBoxRect.maxY + 12.0
-        Draw.text(ctx, "核心陈设清单 // SIGNATURE FURNITURE MANIFEST",
-                  x: Int(padX), y: Int(manifestHeaderY),
-                  font: .systemFont(ofSize: 11.5, weight: .bold),
-                  color: amberSoft)
-
-        Draw.line(ctx,
-                  from: CGPoint(x: padX + 278.0, y: manifestHeaderY + 7.0),
-                  to: CGPoint(x: rect.maxX - 22.0, y: manifestHeaderY + 7.0),
-                  color: goldAccent.copy(alpha: 0.35) ?? goldAccent,
-                  width: 1.0)
-
-        let tagsStartY = manifestHeaderY + 22.0
-        drawFurniturePieceTags(ctx, pieces: theme.highlightPieces, startX: padX, startY: tagsStartY, maxWidth: contentW, accent: goldAccent)
-
-        // 7. Bottom Next Dormitory Theme Preview Strip (`x: padX, y: rect.maxY - 102 .. rect.maxY - 14`)
-        let nextCardY = rect.maxY - 102.0
-        let nextCardRect = CGRect(x: padX, y: nextCardY, width: contentW, height: 88.0)
-        let nextCardPath = CGPath(roundedRect: nextCardRect, cornerWidth: 8.0, cornerHeight: 8.0, transform: nil)
-        ctx.setFillColor(CGColor(red: 0.04, green: 0.05, blue: 0.07, alpha: 0.92))
-        ctx.addPath(nextCardPath)
-        ctx.fillPath()
-        ctx.setStrokeColor(goldAccent.copy(alpha: 0.42) ?? goldAccent)
-        ctx.setLineWidth(1.1)
-        ctx.addPath(nextCardPath)
-        ctx.strokePath()
-
-        // Thumbnail of the next dormitory theme (`220 × 74`)
-        let thumbRect = CGRect(x: nextCardRect.minX + 7.0, y: nextCardRect.minY + 7.0, width: 220.0, height: 74.0)
-        let thumbPath = CGPath(roundedRect: thumbRect, cornerWidth: 5.0, cornerHeight: 5.0, transform: nil)
-        ctx.saveGState()
-        ctx.addPath(thumbPath)
-        ctx.clip()
-        drawCGImage(ctx, nextTheme.bannerImage, in: thumbRect)
-        ctx.restoreGState()
-        ctx.setStrokeColor(goldAccent.copy(alpha: 0.55) ?? goldAccent)
-        ctx.setLineWidth(1.0)
-        ctx.addPath(thumbPath)
-        ctx.strokePath()
-
-        let nextTextX = thumbRect.maxX + 14.0
-        let nextTextW = nextCardRect.maxX - nextTextX - 12.0
-
-        Draw.text(ctx, "NEXT DORMITORY // 下一间样板宿舍预览",
-                  x: Int(nextTextX), y: Int(nextCardRect.minY + 10.0),
-                  font: .monospacedSystemFont(ofSize: 10.5, weight: .bold),
-                  color: cyanTag)
-
-        let nextTitle = truncateText(nextTheme.name, maxWidth: nextTextW, font: .systemFont(ofSize: 16.5, weight: .heavy))
-        Draw.text(ctx, nextTitle,
-                  x: Int(nextTextX), y: Int(nextCardRect.minY + 28.0),
-                  font: .systemFont(ofSize: 16.5, weight: .heavy),
-                  color: CGColor(red: 0.97, green: 0.95, blue: 0.90, alpha: 0.98))
-
-        let nextMeta = truncateText("★ \(nextTheme.comfort) 氛围  ·  \(nextTheme.pieceCount) 件家具  ·  \(nextTheme.subName)",
-                                    maxWidth: nextTextW,
-                                    font: .systemFont(ofSize: 11.5, weight: .medium))
-        Draw.text(ctx, nextMeta,
-                  x: Int(nextTextX), y: Int(nextCardRect.minY + 54.0),
-                  font: .systemFont(ofSize: 11.5, weight: .medium),
-                  color: amberSoft)
-
-        // Dwell cycle progress bar along the bottom of the Next Preview card
-        let rawPhase = cycleCursor - floor(cycleCursor)
-        Draw.bar(ctx,
-                 x: Int(nextTextX),
-                 y: Int(nextCardRect.maxY - 11.0),
-                 w: Int(nextTextW),
-                 h: 4,
-                 percent: rawPhase * 100.0,
-                 color: goldAccent,
-                 bg: CGColor(red: 0.16, green: 0.18, blue: 0.24, alpha: 0.9))
-
-        ctx.restoreGState()
-
-        // Outer metallic border around the Manifest Panel
-        ctx.setStrokeColor(goldAccent.copy(alpha: 0.72) ?? goldAccent)
-        ctx.setLineWidth(1.6)
-        ctx.addPath(panelPath)
-        ctx.strokePath()
-    }
-
-    private func drawFurniturePieceTags(_ ctx: CGContext,
-                                        pieces: [String],
-                                        startX: CGFloat,
-                                        startY: CGFloat,
-                                        maxWidth: CGFloat,
-                                        accent: CGColor) {
-        let tagFont = NSFont.systemFont(ofSize: 12.0, weight: .semibold)
-        let tagH: CGFloat = 26.0
-        let gapX: CGFloat = 8.0
-        let gapY: CGFloat = 8.0
-
-        var curX = startX
-        var curY = startY
-        var row = 0
-
-        for (idx, piece) in pieces.enumerated() {
-            let label = "◆ \(piece)"
-            let textW = (label as NSString).size(withAttributes: [.font: tagFont]).width
-            let pillW = min(maxWidth, textW + 20.0)
-
-            if curX + pillW > startX + maxWidth && curX > startX {
-                row += 1
-                if row >= 2 {
-                    break
-                }
-                curX = startX
-                curY += tagH + gapY
+        // 6. Highlight Furniture Tags & Cycle Progress Bar at Bottom (`y: 408 .. 444`)
+        var tagX = rect.minX + 16.0
+        for hName in theme.highlightPieces.prefix(4) {
+            let tw = min(124.0, (hName as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11.0, weight: .semibold)]).width + 18.0)
+            if tagX + tw > rect.maxX - 16 {
+                break
             }
-
-            let pillRect = CGRect(x: curX, y: curY, width: pillW, height: tagH)
-            let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
-            let isPrimary = idx == 0
-            ctx.setFillColor(isPrimary
-                             ? CGColor(red: 0.24, green: 0.18, blue: 0.08, alpha: 0.92)
-                             : CGColor(red: 0.12, green: 0.14, blue: 0.19, alpha: 0.92))
-            ctx.addPath(pillPath)
+            let tRect = CGRect(x: tagX, y: rect.minY + 406, width: tw, height: 22)
+            ctx.setFillColor(riicGold.copy(alpha: 0.14) ?? riicGold)
+            ctx.addPath(CGPath(roundedRect: tRect, cornerWidth: 4, cornerHeight: 4, transform: nil))
             ctx.fillPath()
-
-            ctx.setStrokeColor(isPrimary
-                               ? (accent.copy(alpha: 0.85) ?? accent)
-                               : CGColor(red: 0.42, green: 0.48, blue: 0.58, alpha: 0.65))
-            ctx.setLineWidth(1.1)
-            ctx.addPath(pillPath)
-            ctx.strokePath()
-
-            Draw.text(ctx, label,
-                      x: Int(pillRect.minX + 10.0), y: Int(pillRect.minY + 5.0),
-                      font: tagFont,
-                      color: isPrimary
-                          ? accent
-                          : CGColor(red: 0.92, green: 0.94, blue: 0.98, alpha: 0.96))
-
-            curX += pillW + gapX
-        }
-    }
-
-    // MARK: - Mode 2: Two-Row Panoramic Dormitory Gallery (`colW = 616, cardH = 216`)
-
-    private func drawDormitoryGridMode(_ ctx: CGContext,
-                                       themes: [ArknightsFurnitureAsset.FurnitureThemeItem],
-                                       dt: Double,
-                                       speed: Double,
-                                       time: Double,
-                                       reducedMotion: Bool) {
-        var paddedThemes = themes
-        if paddedThemes.count % 2 != 0, let first = paddedThemes.first {
-            paddedThemes.append(first)
+            Draw.centeredText(ctx, truncateText(hName, maxWidth: tw - 8, font: .systemFont(ofSize: 11.0, weight: .semibold)),
+                              cx: Int(tRect.midX), y: Int(tRect.minY + 4),
+                              font: .systemFont(ofSize: 11.0, weight: .semibold),
+                              color: riicGold)
+            tagX += tw + 8.0
         }
 
-        let colW: CGFloat = 616.0
-        let cardH: CGFloat = 216.0
-        let gapX: CGFloat = 14.0
-        let pitch = Double(colW + gapX)
-        let totalCols = max(1, paddedThemes.count / 2)
-        let totalCycle = pitch * Double(totalCols)
-
-        if totalCols > 3 && speed > 0.1 {
-            gridScrollPx = (gridScrollPx + dt * speed).truncatingRemainder(dividingBy: totalCycle)
-        } else if totalCols <= 3 {
-            gridScrollPx = 0.0
-        }
-
-        let firstCol = Int(floor(gridScrollPx / pitch))
-        let subOffset = gridScrollPx - Double(firstCol) * pitch
-        let leftMargin: Double = 22.0
-
-        // Backdrop using the first visible theme
-        let leadTheme = paddedThemes[(firstCol * 2) % paddedThemes.count]
-        drawRIICBlueprintBackdrop(ctx, currentTheme: leadTheme, nextTheme: leadTheme, transitionFrac: 0.0, index: firstCol, time: time)
-
-        // Center divider rail between top and bottom dormitory rows at y = 240
-        let railGold = CGColor(red: 0.96, green: 0.72, blue: 0.24, alpha: 0.42)
-        Draw.line(ctx, from: CGPoint(x: 16, y: 240), to: CGPoint(x: 1904, y: 240), color: railGold, width: 1.5)
-
-        ctx.saveGState()
-        ctx.clip(to: CGRect(x: 12, y: 10, width: 1896, height: 460))
-
-        for slot in 0..<5 {
-            let colIdx = (firstCol + slot) % totalCols
-            let drawX = CGFloat(leftMargin + Double(slot) * pitch - subOffset)
-            if drawX > 1930.0 || drawX + colW < -20.0 {
-                continue
-            }
-
-            let topTheme = paddedThemes[(colIdx * 2) % paddedThemes.count]
-            let botTheme = paddedThemes[(colIdx * 2 + 1) % paddedThemes.count]
-
-            let topRect = CGRect(x: drawX, y: 14.0, width: colW, height: cardH)
-            let botRect = CGRect(x: drawX, y: 250.0, width: colW, height: cardH)
-
-            drawDormitoryGridCard(ctx, theme: topTheme, rect: topRect, index: colIdx * 2, time: time, reducedMotion: reducedMotion)
-            drawDormitoryGridCard(ctx, theme: botTheme, rect: botRect, index: colIdx * 2 + 1, time: time, reducedMotion: reducedMotion)
-        }
+        // Smooth progress bar at the very bottom
+        let progBg = CGRect(x: rect.minX + 16, y: rect.maxY - 12, width: rect.width - 32, height: 4)
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.12))
+        ctx.fill(progBg)
+        let progFill = CGRect(x: progBg.minX, y: progBg.minY, width: progBg.width * CGFloat(min(1.0, rawPhase / 0.80)), height: 4)
+        ctx.setFillColor(riicGold)
+        ctx.fill(progFill)
 
         ctx.restoreGState()
+
+        ctx.setStrokeColor(riicGold.copy(alpha: 0.80) ?? riicGold)
+        ctx.setLineWidth(1.8)
+        ctx.addPath(cardPath)
+        ctx.strokePath()
     }
 
-    private func drawDormitoryGridCard(_ ctx: CGContext,
-                                       theme: ArknightsFurnitureAsset.FurnitureThemeItem,
-                                       rect: CGRect,
-                                       index: Int,
-                                       time: Double,
-                                       reducedMotion: Bool) {
+    // MARK: - Single Crisp High-Res Furniture Piece Card (`422 × 218`, 1:1 native 180×135 PNG illustration)
+
+    private func drawCrispFurniturePieceCard(_ ctx: CGContext,
+                                             piece: ArknightsFurnitureAsset.FurniturePieceItem,
+                                             themeName: String,
+                                             slotIndex: Int,
+                                             rect: CGRect,
+                                             time: Double,
+                                             reducedMotion: Bool) {
         let cornerRadius: CGFloat = 10.0
         let cardPath = CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
-        let goldAccent = CGColor(red: 0.99, green: 0.75, blue: 0.24, alpha: 1.0)
+        let riicGold = CGColor(red: 0.98, green: 0.74, blue: 0.26, alpha: 1.0)
+        let cyanAccent = CGColor(red: 0.38, green: 0.80, blue: 0.96, alpha: 1.0)
+
+        let locLabel: String
+        switch piece.location {
+        case "WALL":
+            locLabel = "WALL // 墙面挂饰"
+        case "CEILING":
+            locLabel = "CEILING // 吊顶灯具"
+        case "CARPET":
+            locLabel = "CARPET // 地毯铺设"
+        default:
+            locLabel = "FLOOR // 地面大型陈设"
+        }
 
         ctx.saveGState()
         ctx.addPath(cardPath)
         ctx.clip()
 
-        // 1. Wide panoramic dormitory room render filling the card (`616 × 216`)
-        drawCGImage(ctx, theme.bannerImage, in: rect)
-
-        // 2. Top-Right Ambiance Score Badge (`★ 5000 氛围`)
-        let badgeW: CGFloat = 118.0
-        let badgeH: CGFloat = 24.0
-        let badgeRect = CGRect(x: rect.maxX - badgeW - 10.0, y: rect.minY + 10.0, width: badgeW, height: badgeH)
-        let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
-        ctx.setFillColor(CGColor(red: 0.14, green: 0.09, blue: 0.04, alpha: 0.90))
-        ctx.addPath(badgePath)
-        ctx.fillPath()
-        ctx.setStrokeColor(goldAccent.copy(alpha: 0.90) ?? goldAccent)
-        ctx.setLineWidth(1.2)
-        ctx.addPath(badgePath)
-        ctx.strokePath()
-
-        Draw.centeredText(ctx, "★ \(theme.comfort) 氛围",
-                          cx: Int(badgeRect.midX), y: Int(badgeRect.minY + 4.0),
-                          font: .monospacedDigitSystemFont(ofSize: 12.0, weight: .heavy),
-                          color: goldAccent)
-
-        // 3. Top-Left Piece Count Pill
-        let piecePill = CGRect(x: rect.minX + 10.0, y: rect.minY + 10.0, width: 92.0, height: 22.0)
-        let piecePath = CGPath(roundedRect: piecePill, cornerWidth: 5.0, cornerHeight: 5.0, transform: nil)
-        ctx.setFillColor(CGColor(red: 0.05, green: 0.07, blue: 0.10, alpha: 0.84))
-        ctx.addPath(piecePath)
-        ctx.fillPath()
-        ctx.setStrokeColor(CGColor(red: 0.45, green: 0.80, blue: 0.96, alpha: 0.65))
-        ctx.setLineWidth(1.0)
-        ctx.addPath(piecePath)
-        ctx.strokePath()
-
-        Draw.centeredText(ctx, "全套 \(theme.pieceCount) 件",
-                          cx: Int(piecePill.midX), y: Int(piecePill.minY + 4.0),
-                          font: .systemFont(ofSize: 11.0, weight: .bold),
-                          color: CGColor(red: 0.62, green: 0.88, blue: 0.98, alpha: 0.96))
-
-        // 4. Floating Glass Footer Bar at bottom of card (`height: 60`)
-        let footerH: CGFloat = 60.0
-        let footerRect = CGRect(x: rect.minX, y: rect.maxY - footerH, width: rect.width, height: footerH)
-        let footTop = CGColor(red: 0.04, green: 0.05, blue: 0.08, alpha: 0.76)
-        let footBot = CGColor(red: 0.03, green: 0.04, blue: 0.06, alpha: 0.94)
-        if let fGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                  colors: [footTop, footBot] as CFArray,
-                                  locations: [0.0, 1.0]) {
-            ctx.drawLinearGradient(fGrad,
-                                   start: CGPoint(x: footerRect.midX, y: footerRect.minY),
-                                   end: CGPoint(x: footerRect.midX, y: footerRect.maxY),
+        // Card fill
+        let cTop = CGColor(red: 0.12, green: 0.13, blue: 0.17, alpha: 0.94)
+        let cBot = CGColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 0.97)
+        if let cg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                               colors: [cTop, cBot] as CFArray,
+                               locations: [0.0, 1.0]) {
+            ctx.drawLinearGradient(cg,
+                                   start: CGPoint(x: rect.midX, y: rect.minY),
+                                   end: CGPoint(x: rect.midX, y: rect.maxY),
                                    options: [])
         }
 
+        // Left Isometric Pedestal Showcase Box (`width: 174, height: 194`)
+        let alcoveRect = CGRect(x: rect.minX + 10, y: rect.minY + 12, width: 174, height: 194)
+        let alcovePath = CGPath(roundedRect: alcoveRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
+        ctx.setFillColor(CGColor(red: 0.055, green: 0.062, blue: 0.085, alpha: 0.95))
+        ctx.addPath(alcovePath)
+        ctx.fillPath()
+        ctx.setStrokeColor(riicGold.copy(alpha: 0.32) ?? riicGold)
+        ctx.setLineWidth(1.0)
+        ctx.addPath(alcovePath)
+        ctx.strokePath()
+
+        // Subtle warm spotlight behind the furniture piece
+        let spotCenter = CGPoint(x: alcoveRect.midX, y: alcoveRect.midY - 6)
+        if let rad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                colors: [CGColor(red: 0.98, green: 0.76, blue: 0.32, alpha: 0.25),
+                                         CGColor(red: 0.98, green: 0.76, blue: 0.32, alpha: 0.0)] as CFArray,
+                                locations: [0.0, 1.0]) {
+            ctx.drawRadialGradient(rad, startCenter: spotCenter, startRadius: 4, endCenter: spotCenter, endRadius: 76, options: [])
+        }
+
+        // Crisp 1:1 native furniture piece PNG illustration (maintaining exact aspect ratio!)
+        let img = piece.iconImage
+        let aspect = CGFloat(img.width) / CGFloat(max(1, img.height))
+        let maxW: CGFloat = 156.0
+        let maxH: CGFloat = 124.0
+        let drawW = min(maxW, maxH * aspect)
+        let drawH = drawW / max(0.1, aspect)
+        let floatY: CGFloat = reducedMotion ? 0.0 : CGFloat(sin(time * 2.0 + Double(slotIndex) * 0.9) * 2.2)
+        let iconRect = CGRect(x: alcoveRect.midX - drawW * 0.5,
+                              y: alcoveRect.midY - drawH * 0.5 - 10 + floatY,
+                              width: drawW,
+                              height: drawH)
+        ctx.saveGState()
+        ctx.interpolationQuality = .high
+        drawCGImage(ctx, img, in: iconRect)
+        ctx.restoreGState()
+
+        // Bottom of alcove: Individual Piece Ambiance Score Pill (`★ 氛围 +345`)
+        let pillRect = CGRect(x: alcoveRect.minX + 12, y: alcoveRect.maxY - 28, width: alcoveRect.width - 24, height: 20)
+        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
+        ctx.setFillColor(CGColor(red: 0.18, green: 0.14, blue: 0.08, alpha: 0.95))
+        ctx.addPath(pillPath)
+        ctx.fillPath()
+        ctx.setStrokeColor(riicGold.copy(alpha: 0.80) ?? riicGold)
+        ctx.setLineWidth(1.0)
+        ctx.addPath(pillPath)
+        ctx.strokePath()
+        Draw.centeredText(ctx, "★ 单件氛围 +\(piece.comfort)",
+                          cx: Int(pillRect.midX), y: Int(pillRect.minY + 3),
+                          font: .systemFont(ofSize: 10.5, weight: .bold),
+                          color: riicGold)
+
+        // Right Column: Piece Metadata & Official Description (`x: rect.minX + 196 .. rect.maxX - 12`)
+        let textX = rect.minX + 196.0
+        let textW = rect.maxX - textX - 12.0
+
+        Draw.text(ctx, locLabel,
+                  x: Int(textX), y: Int(rect.minY + 16),
+                  font: .systemFont(ofSize: 10.5, weight: .bold),
+                  color: cyanAccent)
+
+        let nameStr = truncateText(piece.name, maxWidth: textW, font: .systemFont(ofSize: 18.0, weight: .heavy))
+        Draw.text(ctx, nameStr,
+                  x: Int(textX), y: Int(rect.minY + 36),
+                  font: .systemFont(ofSize: 18.0, weight: .heavy),
+                  color: CGColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 1.0))
+
         Draw.line(ctx,
-                  from: CGPoint(x: footerRect.minX, y: footerRect.minY),
-                  to: CGPoint(x: footerRect.maxX, y: footerRect.minY),
-                  color: goldAccent.copy(alpha: 0.55) ?? goldAccent,
-                  width: 1.1)
+                  from: CGPoint(x: textX, y: rect.minY + 64),
+                  to: CGPoint(x: rect.maxX - 12, y: rect.minY + 64),
+                  color: riicGold.copy(alpha: 0.45) ?? riicGold,
+                  width: 1.0)
 
-        // Theme Name + Highlights on row 1 of footer
-        let titleStr = truncateText(theme.name, maxWidth: 250.0, font: .systemFont(ofSize: 16.0, weight: .heavy))
-        Draw.text(ctx, titleStr,
-                  x: Int(footerRect.minX + 12.0), y: Int(footerRect.minY + 6.0),
-                  font: .systemFont(ofSize: 16.0, weight: .heavy),
-                  color: CGColor(red: 0.99, green: 0.96, blue: 0.90, alpha: 1.0))
-
-        let piecesPreview = theme.highlightPieces.prefix(3).joined(separator: " · ")
-        let rightStr = truncateText(piecesPreview, maxWidth: 320.0, font: .systemFont(ofSize: 11.5, weight: .semibold))
-        let rightW = (rightStr as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold)]).width
-        Draw.text(ctx, rightStr,
-                  x: Int(footerRect.maxX - rightW - 12.0), y: Int(footerRect.minY + 9.0),
-                  font: .systemFont(ofSize: 11.5, weight: .semibold),
-                  color: CGColor(red: 0.96, green: 0.82, blue: 0.48, alpha: 0.92))
-
-        // Theme Description on row 2 of footer
-        let descStr = truncateText(theme.description, maxWidth: footerRect.width - 24.0, font: .systemFont(ofSize: 11.5, weight: .regular))
-        Draw.text(ctx, descStr,
-                  x: Int(footerRect.minX + 12.0), y: Int(footerRect.minY + 33.0),
-                  font: .systemFont(ofSize: 11.5, weight: .regular),
-                  color: CGColor(red: 0.80, green: 0.83, blue: 0.88, alpha: 0.92))
+        // Official piece lore (`description`)
+        let descLines = wrapText(piece.description, maxWidth: textW, font: .systemFont(ofSize: 12.0, weight: .regular), maxLines: 5)
+        for (idx, line) in descLines.enumerated() {
+            Draw.text(ctx, line,
+                      x: Int(textX), y: Int(rect.minY + 74 + CGFloat(idx) * 18.0),
+                      font: .systemFont(ofSize: 12.0, weight: .regular),
+                      color: CGColor(red: 0.80, green: 0.83, blue: 0.88, alpha: 0.94))
+        }
 
         ctx.restoreGState()
 
-        // Outer metallic border
-        ctx.setStrokeColor(goldAccent.copy(alpha: 0.72) ?? goldAccent)
-        ctx.setLineWidth(1.5)
+        ctx.setStrokeColor(riicGold.copy(alpha: 0.65) ?? riicGold)
+        ctx.setLineWidth(1.4)
         ctx.addPath(cardPath)
         ctx.strokePath()
     }
 
-    // MARK: - Helpers
+    // MARK: - 3. Mode 2: Native 1:1 Scale Two-Row Panoramic Dormitory Grid (`464 × 216` cards, zero blur!)
 
-    private func drawCornerBrackets(_ ctx: CGContext, rect: CGRect, length: CGFloat, color: CGColor, lineWidth: CGFloat) {
-        ctx.setStrokeColor(color)
-        ctx.setLineWidth(lineWidth)
-        ctx.setLineCap(.square)
+    private func drawNativeScaleDormitoryGrid(_ ctx: CGContext,
+                                              themes: [ArknightsFurnitureAsset.FurnitureThemeItem],
+                                              dt: Double,
+                                              time: Double,
+                                              reducedMotion: Bool) {
+        let colW: CGFloat = 462.0
+        let cardH: CGFloat = 216.0
+        let gapX: CGFloat = 14.0
+        let pitch = Double(colW + gapX)
+        let totalCols = max(1, (themes.count + 1) / 2)
+        let totalCycle = pitch * Double(totalCols)
 
-        let corners: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
-            (rect.minX, rect.minY, 1.0, 1.0),
-            (rect.maxX, rect.minY, -1.0, 1.0),
-            (rect.minX, rect.maxY, 1.0, -1.0),
-            (rect.maxX, rect.maxY, -1.0, -1.0)
-        ]
-
-        for (cx, cy, dx, dy) in corners {
-            ctx.move(to: CGPoint(x: cx, y: cy))
-            ctx.addLine(to: CGPoint(x: cx + length * dx, y: cy))
-            ctx.move(to: CGPoint(x: cx, y: cy))
-            ctx.addLine(to: CGPoint(x: cx, y: cy + length * dy))
+        let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
+        if totalCols > 4 && speed > 0.1 {
+            scrollOffsetPx = (scrollOffsetPx + dt * speed).truncatingRemainder(dividingBy: totalCycle)
         }
-        ctx.strokePath()
+
+        let firstCol = Int(floor(scrollOffsetPx / pitch))
+        let subOffset = scrollOffsetPx - Double(firstCol) * pitch
+        let riicGold = CGColor(red: 0.98, green: 0.74, blue: 0.26, alpha: 1.0)
+
+        for slot in 0..<6 {
+            let colIdx = (firstCol + slot) % totalCols
+            let drawX = CGFloat(14.0 + Double(slot) * pitch - subOffset)
+            if drawX > 1930 || drawX + colW < -20 {
+                continue
+            }
+
+            for row in 0..<2 {
+                let item = themes[(colIdx * 2 + row) % themes.count]
+                let cardY: CGFloat = row == 0 ? 14.0 : 250.0
+                let rect = CGRect(x: drawX, y: cardY, width: colW, height: cardH)
+                let path = CGPath(roundedRect: rect, cornerWidth: 10, cornerHeight: 10, transform: nil)
+
+                ctx.saveGState()
+                ctx.addPath(path)
+                ctx.clip()
+
+                ctx.setFillColor(CGColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 0.96))
+                ctx.fill(rect)
+
+                // Top 154px: 1:1 native panoramic image (`462 × 154`, exact native resolution!)
+                let imgRect = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: 154)
+                drawCGImage(ctx, item.bannerImage, in: imgRect)
+
+                // Bottom 62px: Crisp dark slate info bar
+                Draw.text(ctx, item.name,
+                          x: Int(rect.minX + 12), y: Int(rect.minY + 160),
+                          font: .systemFont(ofSize: 16.5, weight: .heavy),
+                          color: CGColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 1.0))
+
+                Draw.text(ctx, "★ \(item.comfort) 氛围",
+                          x: Int(rect.maxX - 96), y: Int(rect.minY + 162),
+                          font: .systemFont(ofSize: 12.5, weight: .bold),
+                          color: riicGold)
+
+                let sub = truncateText(item.description, maxWidth: rect.width - 24, font: .systemFont(ofSize: 11.5, weight: .regular))
+                Draw.text(ctx, sub,
+                          x: Int(rect.minX + 12), y: Int(rect.minY + 186),
+                          font: .systemFont(ofSize: 11.5, weight: .regular),
+                          color: CGColor(red: 0.74, green: 0.78, blue: 0.84, alpha: 0.92))
+
+                ctx.restoreGState()
+
+                ctx.setStrokeColor(riicGold.copy(alpha: 0.65) ?? riicGold)
+                ctx.setLineWidth(1.4)
+                ctx.addPath(path)
+                ctx.strokePath()
+            }
+        }
     }
+
+    // MARK: - Helpers
 
     private func truncateText(_ text: String, maxWidth: CGFloat, font: NSFont) -> String {
         if (text as NSString).size(withAttributes: [.font: font]).width <= maxWidth {
@@ -926,8 +594,8 @@ final class ArknightsFurnitureRenderer {
     private func drawCGImage(_ ctx: CGContext, _ image: CGImage, in rect: CGRect) {
         ctx.saveGState()
         ctx.translateBy(x: rect.minX, y: rect.maxY)
-        ctx.scaleBy(x: 1.0, y: -1.0)
-        ctx.draw(image, in: CGRect(x: 0.0, y: 0.0, width: rect.width, height: rect.height))
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
         ctx.restoreGState()
     }
 }

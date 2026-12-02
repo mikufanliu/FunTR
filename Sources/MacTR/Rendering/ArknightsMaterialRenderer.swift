@@ -21,8 +21,8 @@ final class ArknightsMaterialRenderer {
     }
 
     enum TierFilter: String, CaseIterable, Identifiable, Sendable {
-        case all   = "全部高阶材料与合成链 (56种)"
-        case tier5 = "T5 终极金材料与双芯片 (14种)"
+        case all   = "全部高阶材料与合成链 (48种)"
+        case tier5 = "T5 终极合成金材料 (6种)"
         case tier4 = "T4 高阶精炼紫材料 (21种)"
         case tier3 = "T3 核心掉落蓝材料 (21种)"
 

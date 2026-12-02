@@ -372,7 +372,7 @@ struct SettingsView: View {
             }
 
             if state.currentSet == .arknightsMaterials {
-                Section("方舟高阶材料与加工站合成蓝图设置 (56种蓝/紫/金材料 + 3阶合成链)") {
+                Section("方舟高阶材料与加工站合成蓝图设置 (48种蓝/紫/金材料 + 3阶合成链)") {
                     Picker("展示模式", selection: $materialLayoutMode) {
                         ForEach(ArknightsMaterialRenderer.LayoutMode.allCases) { lm in
                             Text(lm.rawValue).tag(lm)
