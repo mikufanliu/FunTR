@@ -289,12 +289,16 @@ struct SettingsView: View {
                             .frame(width: 64, alignment: .trailing)
                     }
                     HStack {
-                        Button("全选 \(ArknightsSkinAsset.skins.count) 套动态皮肤") {
+                        Button("全选 \(ArknightsSkinAsset.skins.count) 套真动态立绘") {
                             enabledSkins = Set(ArknightsSkinAsset.skins.map(\.id))
                             ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
                         }
-                        Button("只看 SP-DYN 特殊动态") {
-                            enabledSkins = Set(ArknightsSkinAsset.skins.filter { $0.dynType == "SP-DYN" }.map(\.id))
+                        Button("只看动态时装 (L2D)") {
+                            enabledSkins = Set(ArknightsSkinAsset.skins.filter { $0.dynType == "L2D" }.map(\.id))
+                            ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
+                        }
+                        Button("只看限定精二动态") {
+                            enabledSkins = Set(ArknightsSkinAsset.skins.filter { $0.dynType == "E2-DYN" }.map(\.id))
                             ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
                         }
                     }

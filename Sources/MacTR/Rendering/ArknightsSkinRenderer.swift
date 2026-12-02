@@ -228,27 +228,37 @@ final class ArknightsSkinRenderer {
         }
 
         // 2. Oversized Center Full-Stage Dynamic Illustration (`focus > 0.05`)
-        // Scaled up to `548 px` tall (`1.14x` full screen height) so the character & animated effects are bold, crisp, and unmistakable!
+        // Every single item in `ArknightsSkinAsset.skins` now has a 14-frame 1x-speed Spine animation (`fullStageFrames`),
+        // played back with smooth Ping-Pong looping + sub-frame cross-blending so motion is silky and never jumps or fast-forwards!
         if focus > 0.05 {
             ctx.saveGState()
             ctx.setAlpha(min(1.0, focus * 1.15))
 
             let animFrames = skin.fullStageFrames
             if !animFrames.isEmpty {
-                let frameIdx = reducedMotion ? 0 : Int(floor(time * ArknightsSkinAsset.fullStageFps)) % animFrames.count
-                let frameImg = animFrames[frameIdx]
-                let aspect = CGFloat(frameImg.width) / CGFloat(max(1, frameImg.height))
+                let n = animFrames.count
+                let pingPongLen = max(1, 2 * n - 2)
+                let exactFrame = reducedMotion ? 0.0 : (time * ArknightsSkinAsset.fullStageFps).truncatingRemainder(dividingBy: Double(pingPongLen))
+                let stepA = Int(floor(exactFrame)) % pingPongLen
+                let stepB = (stepA + 1) % pingPongLen
+                let blend = CGFloat(exactFrame - floor(exactFrame))
+
+                let idxA = stepA < n ? stepA : (pingPongLen - stepA)
+                let idxB = stepB < n ? stepB : (pingPongLen - stepB)
+
+                let frameImgA = animFrames[idxA]
+                let aspect = CGFloat(frameImgA.width) / CGFloat(max(1, frameImgA.height))
                 let targetH: CGFloat = 340.0 + focus * 208.0
                 let targetW: CGFloat = targetH * aspect
                 let drawRect = CGRect(x: cx - targetW * 0.5, y: 240.0 - targetH * 0.5, width: targetW, height: targetH)
-                drawCGImage(ctx, frameImg, in: drawRect)
-            } else {
-                let spImg = skin.splashImage
-                let aspect = CGFloat(spImg.width) / CGFloat(max(1, spImg.height))
-                let targetH: CGFloat = 340.0 + focus * 204.0
-                let targetW: CGFloat = targetH * aspect
-                let drawRect = CGRect(x: cx - targetW * 0.5, y: 240.0 - targetH * 0.5, width: targetW, height: targetH)
-                drawCGImage(ctx, spImg, in: drawRect)
+                drawCGImage(ctx, frameImgA, in: drawRect)
+
+                if !reducedMotion && idxA != idxB && blend > 0.02 {
+                    ctx.saveGState()
+                    ctx.setAlpha(min(1.0, focus * 1.15) * blend)
+                    drawCGImage(ctx, animFrames[idxB], in: drawRect)
+                    ctx.restoreGState()
+                }
             }
 
             ctx.restoreGState()
