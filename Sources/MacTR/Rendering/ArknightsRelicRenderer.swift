@@ -21,7 +21,7 @@ import Foundation
 
 final class ArknightsRelicRenderer {
     enum TopicFilter: String, CaseIterable, Identifiable, Sendable {
-        case all    = "全部肉鸽主题混排 (130件秘宝藏品)"
+        case all    = "全部肉鸽主题混排 (159件秘宝藏品)"
         case rogue4 = "萨卡兹的无终奇语 (萨卡兹肉鸽)"
         case rogue3 = "探索者的银凇止境 (萨米肉鸽)"
         case rogue2 = "水月与深蓝之树 (水月肉鸽)"
