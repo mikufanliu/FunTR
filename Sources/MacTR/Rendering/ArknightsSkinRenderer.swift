@@ -140,21 +140,56 @@ final class ArknightsSkinRenderer {
         let stageH: CGFloat = 354.0
         let stageRect = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: stageH)
 
-        // Subtle Ken Burns living camera motion on the 720 × 500 full-scene dynamic splash
-        let phase = time * 1.15 + Double(index) * 1.3
-        let zoom: CGFloat = reducedMotion ? 1.03 : CGFloat(1.04 + 0.025 * sin(phase))
-        let panX: CGFloat = reducedMotion ? 0.0 : CGFloat(cos(phase * 0.8) * 8.0)
-        let panY: CGFloat = reducedMotion ? 0.0 : CGFloat(sin(phase * 1.1) * 5.0)
+        // Preserve exact 1:1 pixel aspect ratio of `splashImage` (720 × 500) using aspect-fill
+        // so the illustration is NEVER squashed or stretched!
+        let imgImg = skin.splashImage
+        let imgAspect = CGFloat(imgImg.width) / CGFloat(max(1, imgImg.height))
+        let stageAspect = stageRect.width / stageRect.height
 
-        let drawW = stageRect.width * zoom
-        let drawH = stageRect.height * zoom
+        let baseW: CGFloat
+        let baseH: CGFloat
+        if stageAspect > imgAspect {
+            // Stage is wider than image: match width (or slightly narrower with dark backdrop) and let height follow 1:1 aspect
+            baseW = stageRect.height * imgAspect * 1.04
+            baseH = stageRect.height * 1.04
+        } else {
+            baseW = stageRect.width * 1.04
+            baseH = (stageRect.width / imgAspect) * 1.04
+        }
+
+        // Fill dark stage backdrop first, then draw wide atmospheric backdrop + 1:1 aspect-locked foreground splash
+        ctx.setFillColor(CGColor(red: 0.06, green: 0.07, blue: 0.09, alpha: 1.0))
+        ctx.fill(stageRect)
+
+        // Subtle Ken Burns living camera motion with locked 1:1 aspect ratio
+        let phase = time * 1.15 + Double(index) * 1.3
+        let zoom: CGFloat = reducedMotion ? 1.0 : CGFloat(1.0 + 0.025 * sin(phase))
+        let panX: CGFloat = reducedMotion ? 0.0 : CGFloat(cos(phase * 0.8) * 6.0)
+        let panY: CGFloat = reducedMotion ? 0.0 : CGFloat(sin(phase * 1.1) * 4.0)
+
+        // Ambient side-fill (aspect-fill across 612w, dimmed) so there are no harsh black bars on the left/right
+        let bgFillW = stageRect.width * 1.06
+        let bgFillH = bgFillW / imgAspect
+        let bgFillRect = CGRect(
+            x: stageRect.midX - bgFillW * 0.5,
+            y: stageRect.midY - bgFillH * 0.5,
+            width: bgFillW,
+            height: bgFillH
+        )
+        drawCGImage(ctx, imgImg, in: bgFillRect)
+        ctx.setFillColor(CGColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 0.72))
+        ctx.fill(stageRect)
+
+        // Crisp 1:1 proportional full-scene illustration in the center
+        let drawW = baseW * zoom
+        let drawH = baseH * zoom
         let splashDrawRect = CGRect(
-            x: stageRect.midX - drawW * 0.5 + panX,
+            x: stageRect.midX - drawW * 0.5 + panX - 18.0,
             y: stageRect.midY - drawH * 0.5 + panY,
             width: drawW,
             height: drawH
         )
-        drawCGImage(ctx, skin.splashImage, in: splashDrawRect)
+        drawCGImage(ctx, imgImg, in: splashDrawRect)
 
         // Subtle ambient floating L2D light motes across the stage
         if !reducedMotion {
@@ -380,7 +415,11 @@ final class ArknightsSkinRenderer {
                   font: .monospacedSystemFont(ofSize: 10.5, weight: .bold), color: brandAccent)
 
         let portWindow = CGRect(x: rect.minX, y: rect.minY + 36, width: rect.width, height: 320)
-        drawCGImage(ctx, skin.splashImage, in: CGRect(x: portWindow.midX - 230, y: portWindow.minY, width: 460, height: 320))
+        let spImg = skin.splashImage
+        let spAspect = CGFloat(spImg.width) / CGFloat(max(1, spImg.height))
+        let spDrawH: CGFloat = 320.0
+        let spDrawW: CGFloat = spDrawH * spAspect
+        drawCGImage(ctx, spImg, in: CGRect(x: portWindow.midX - spDrawW * 0.5, y: portWindow.minY, width: spDrawW, height: spDrawH))
         ctx.setFillColor(CGColor(red: 0.06, green: 0.07, blue: 0.09, alpha: 0.55))
         ctx.fill(portWindow)
 
