@@ -20,6 +20,11 @@ struct SettingsView: View {
     @State private var medalBoardMode: ArknightsMedalRenderer.BoardMode = ArknightsMedalRenderer.boardMode
     @State private var enabledMedals: Set<String> = ArknightsMedalRenderer.enabledMedalIDs
     @State private var medalScrollSpeed: Double = ArknightsMedalRenderer.scrollSpeedPtsPerSec
+    @State private var relicTopicFilter: ArknightsRelicRenderer.TopicFilter = ArknightsRelicRenderer.topicFilter
+    @State private var enabledRelics: Set<String> = ArknightsRelicRenderer.enabledRelicIDs
+    @State private var relicScrollSpeed: Double = ArknightsRelicRenderer.scrollSpeedPtsPerSec
+    @State private var enabledSkins: Set<String> = ArknightsSkinRenderer.enabledSkinIDs
+    @State private var skinScrollSpeed: Double = ArknightsSkinRenderer.scrollSpeedPtsPerSec
 
     var body: some View {
         TabView {
@@ -185,6 +190,110 @@ struct SettingsView: View {
                                     }
                                 )) {
                                     Text(medal.name)
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                }
+                                .toggleStyle(.checkbox)
+                            }
+                        }
+                    }
+                    .frame(height: 150)
+                }
+            }
+
+            if state.currentSet == .arknightsRelics {
+                Section("方舟肉鸽藏品陈列柜设置 (130件秘宝长卷)") {
+                    Picker("肉鸽主题筛选", selection: $relicTopicFilter) {
+                        ForEach(ArknightsRelicRenderer.TopicFilter.allCases) { tf in
+                            Text(tf.rawValue).tag(tf)
+                        }
+                    }
+                    .onChange(of: relicTopicFilter) { _, newVal in
+                        ArknightsRelicRenderer.topicFilter = newVal
+                    }
+                    HStack {
+                        Text("滚动速度")
+                        Slider(value: $relicScrollSpeed, in: 0...120, step: 6)
+                            .onChange(of: relicScrollSpeed) { _, newVal in
+                                ArknightsRelicRenderer.scrollSpeedPtsPerSec = newVal
+                            }
+                        Text(relicScrollSpeed == 0 ? "静止" : "\(Int(relicScrollSpeed)) px/s")
+                            .monospacedDigit()
+                            .frame(width: 64, alignment: .trailing)
+                    }
+                    HStack {
+                        Button("全选 \(ArknightsRelicAsset.relics.count) 件肉鸽藏品") {
+                            enabledRelics = Set(ArknightsRelicAsset.relics.map(\.id))
+                            ArknightsRelicRenderer.enabledRelicIDs = enabledRelics
+                        }
+                        Button("只看 SSR 稀世秘宝") {
+                            enabledRelics = Set(ArknightsRelicAsset.relics.filter { $0.rarity == "SUPER_RARE" }.map(\.id))
+                            ArknightsRelicRenderer.enabledRelicIDs = enabledRelics
+                        }
+                    }
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                            ForEach(ArknightsRelicAsset.relics) { relic in
+                                Toggle(isOn: Binding(
+                                    get: { enabledRelics.contains(relic.id) },
+                                    set: { isOn in
+                                        if isOn {
+                                            enabledRelics.insert(relic.id)
+                                        } else if enabledRelics.count > 1 {
+                                            enabledRelics.remove(relic.id)
+                                        }
+                                        ArknightsRelicRenderer.enabledRelicIDs = enabledRelics
+                                    }
+                                )) {
+                                    Text("\(relic.name) (\(relic.topicName.prefix(2)))")
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                }
+                                .toggleStyle(.checkbox)
+                            }
+                        }
+                    }
+                    .frame(height: 150)
+                }
+            }
+
+            if state.currentSet == .arknightsSkins {
+                Section("方舟时装商店橱窗长卷设置 (71套干员时装)") {
+                    HStack {
+                        Text("滚动速度")
+                        Slider(value: $skinScrollSpeed, in: 0...120, step: 6)
+                            .onChange(of: skinScrollSpeed) { _, newVal in
+                                ArknightsSkinRenderer.scrollSpeedPtsPerSec = newVal
+                            }
+                        Text(skinScrollSpeed == 0 ? "静止" : "\(Int(skinScrollSpeed)) px/s")
+                            .monospacedDigit()
+                            .frame(width: 64, alignment: .trailing)
+                    }
+                    HStack {
+                        Button("全选 \(ArknightsSkinAsset.skins.count) 套时装") {
+                            enabledSkins = Set(ArknightsSkinAsset.skins.map(\.id))
+                            ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
+                        }
+                        Button("只看前 7 套 (固定一屏)") {
+                            enabledSkins = Set(ArknightsSkinAsset.skins.prefix(7).map(\.id))
+                            ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
+                        }
+                    }
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                            ForEach(ArknightsSkinAsset.skins) { skin in
+                                Toggle(isOn: Binding(
+                                    get: { enabledSkins.contains(skin.id) },
+                                    set: { isOn in
+                                        if isOn {
+                                            enabledSkins.insert(skin.id)
+                                        } else if enabledSkins.count > 1 {
+                                            enabledSkins.remove(skin.id)
+                                        }
+                                        ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
+                                    }
+                                )) {
+                                    Text("\(skin.operatorName) · \(skin.skinName)")
                                         .font(.caption)
                                         .lineLimit(1)
                                 }
