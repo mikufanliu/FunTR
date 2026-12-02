@@ -28,6 +28,15 @@ struct SettingsView: View {
     @State private var enabledSkins: Set<String> = ArknightsSkinRenderer.enabledSkinIDs
     @State private var skinScrollSpeed: Double = ArknightsSkinRenderer.scrollSpeedPtsPerSec
     @State private var skinCenterScale: Double = ArknightsSkinRenderer.centerScaleMultiplier
+    @State private var materialLayoutMode: ArknightsMaterialRenderer.LayoutMode = ArknightsMaterialRenderer.layoutMode
+    @State private var materialTierFilter: ArknightsMaterialRenderer.TierFilter = ArknightsMaterialRenderer.tierFilter
+    @State private var materialScrollSpeed: Double = ArknightsMaterialRenderer.scrollSpeedPtsPerSec
+    @State private var musicLayoutMode: ArknightsMusicRenderer.LayoutMode = ArknightsMusicRenderer.layoutMode
+    @State private var musicScrollSpeed: Double = ArknightsMusicRenderer.scrollSpeedPtsPerSec
+    @State private var enemyLayoutMode: ArknightsEnemyRenderer.LayoutMode = ArknightsEnemyRenderer.layoutMode
+    @State private var enemyScrollSpeed: Double = ArknightsEnemyRenderer.scrollSpeedPtsPerSec
+    @State private var furnitureLayoutMode: ArknightsFurnitureRenderer.LayoutMode = ArknightsFurnitureRenderer.layoutMode
+    @State private var furnitureScrollSpeed: Double = ArknightsFurnitureRenderer.scrollSpeedPtsPerSec
 
     var body: some View {
         TabView {
@@ -148,6 +157,7 @@ struct SettingsView: View {
                 }
             }
 
+
             if state.currentSet == .arknightsMedals {
                 Section("方舟蚀刻章陈列墙设置 (自定义满屏摆放)") {
                     Picker("展板布局", selection: $medalBoardMode) {
@@ -214,6 +224,7 @@ struct SettingsView: View {
                 }
             }
 
+
             if state.currentSet == .arknightsRelics {
                 Section("方舟肉鸽藏品陈列柜设置 (130件秘宝长卷)") {
                     Picker("肉鸽主题筛选", selection: $relicTopicFilter) {
@@ -279,6 +290,7 @@ struct SettingsView: View {
                     .frame(height: 150)
                 }
             }
+
 
             if state.currentSet == .arknightsSkins {
                 Section("方舟动态皮肤陈列馆设置 (12套官方界面主题背景 + 全屏动态立绘)") {
@@ -356,6 +368,106 @@ struct SettingsView: View {
                         }
                     }
                     .frame(height: 150)
+                }
+            }
+
+            if state.currentSet == .arknightsMaterials {
+                Section("方舟高阶材料与加工站合成蓝图设置 (56种蓝/紫/金材料 + 3阶合成链)") {
+                    Picker("展示模式", selection: $materialLayoutMode) {
+                        ForEach(ArknightsMaterialRenderer.LayoutMode.allCases) { lm in
+                            Text(lm.rawValue).tag(lm)
+                        }
+                    }
+                    .onChange(of: materialLayoutMode) { _, newVal in
+                        ArknightsMaterialRenderer.layoutMode = newVal
+                    }
+                    Picker("稀有度筛选", selection: $materialTierFilter) {
+                        ForEach(ArknightsMaterialRenderer.TierFilter.allCases) { tf in
+                            Text(tf.rawValue).tag(tf)
+                        }
+                    }
+                    .onChange(of: materialTierFilter) { _, newVal in
+                        ArknightsMaterialRenderer.tierFilter = newVal
+                    }
+                    HStack {
+                        Text("切换/滚动速度")
+                        Slider(value: $materialScrollSpeed, in: 0...120, step: 6)
+                            .onChange(of: materialScrollSpeed) { _, newVal in
+                                ArknightsMaterialRenderer.scrollSpeedPtsPerSec = newVal
+                            }
+                        Text(materialScrollSpeed == 0 ? "静止" : "\(Int(materialScrollSpeed)) px/s")
+                            .monospacedDigit()
+                            .frame(width: 64, alignment: .trailing)
+                    }
+                }
+            }
+
+            if state.currentSet == .arknightsMusic {
+                Section("塞壬唱片 MSR 黑胶音响台设置 (48张官方专辑封面 + 纯视觉黑胶唱机)") {
+                    Picker("音响台版式", selection: $musicLayoutMode) {
+                        ForEach(ArknightsMusicRenderer.LayoutMode.allCases) { lm in
+                            Text(lm.rawValue).tag(lm)
+                        }
+                    }
+                    .onChange(of: musicLayoutMode) { _, newVal in
+                        ArknightsMusicRenderer.layoutMode = newVal
+                    }
+                    HStack {
+                        Text("滚动速度")
+                        Slider(value: $musicScrollSpeed, in: 0...120, step: 6)
+                            .onChange(of: musicScrollSpeed) { _, newVal in
+                                ArknightsMusicRenderer.scrollSpeedPtsPerSec = newVal
+                            }
+                        Text(musicScrollSpeed == 0 ? "静止" : "\(Int(musicScrollSpeed)) px/s")
+                            .monospacedDigit()
+                            .frame(width: 64, alignment: .trailing)
+                    }
+                }
+            }
+
+            if state.currentSet == .arknightsEnemies {
+                Section("罗德岛敌方领袖红门档案设置 (48位传奇BOSS六维评级与机制图鉴)") {
+                    Picker("档案版式", selection: $enemyLayoutMode) {
+                        ForEach(ArknightsEnemyRenderer.LayoutMode.allCases) { lm in
+                            Text(lm.rawValue).tag(lm)
+                        }
+                    }
+                    .onChange(of: enemyLayoutMode) { _, newVal in
+                        ArknightsEnemyRenderer.layoutMode = newVal
+                    }
+                    HStack {
+                        Text("滚动速度")
+                        Slider(value: $enemyScrollSpeed, in: 0...120, step: 6)
+                            .onChange(of: enemyScrollSpeed) { _, newVal in
+                                ArknightsEnemyRenderer.scrollSpeedPtsPerSec = newVal
+                            }
+                        Text(enemyScrollSpeed == 0 ? "静止" : "\(Int(enemyScrollSpeed)) px/s")
+                            .monospacedDigit()
+                            .frame(width: 64, alignment: .trailing)
+                    }
+                }
+            }
+
+            if state.currentSet == .arknightsFurnitures {
+                Section("罗德岛基建家具样板间设置 (44套官方全景宿舍主题 + 5000氛围值清单)") {
+                    Picker("样板间版式", selection: $furnitureLayoutMode) {
+                        ForEach(ArknightsFurnitureRenderer.LayoutMode.allCases) { lm in
+                            Text(lm.rawValue).tag(lm)
+                        }
+                    }
+                    .onChange(of: furnitureLayoutMode) { _, newVal in
+                        ArknightsFurnitureRenderer.layoutMode = newVal
+                    }
+                    HStack {
+                        Text("切换/滚动速度")
+                        Slider(value: $furnitureScrollSpeed, in: 0...120, step: 6)
+                            .onChange(of: furnitureScrollSpeed) { _, newVal in
+                                ArknightsFurnitureRenderer.scrollSpeedPtsPerSec = newVal
+                            }
+                        Text(furnitureScrollSpeed == 0 ? "静止" : "\(Int(furnitureScrollSpeed)) px/s")
+                            .monospacedDigit()
+                            .frame(width: 64, alignment: .trailing)
+                    }
                 }
             }
 

@@ -28,6 +28,10 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     private let arknightsMedals = ArknightsMedalRenderer()
     private let arknightsRelics = ArknightsRelicRenderer()
     private let arknightsSkins = ArknightsSkinRenderer()
+    private let arknightsMaterials = ArknightsMaterialRenderer()
+    private let arknightsMusic = ArknightsMusicRenderer()
+    private let arknightsEnemies = ArknightsEnemyRenderer()
+    private let arknightsFurnitures = ArknightsFurnitureRenderer()
     private var stageScene = AgentStageScene()
     private let stageBegan = Date.timeIntervalSinceReferenceDate
     var stageDemoTime: TimeInterval?
@@ -513,6 +517,14 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
             arknightsRelics.draw(ctx, time: time, reducedMotion: reduced)
         } else if set == .arknightsSkins {
             arknightsSkins.draw(ctx, time: time, reducedMotion: reduced)
+        } else if set == .arknightsMaterials {
+            arknightsMaterials.draw(ctx, time: time, reducedMotion: reduced)
+        } else if set == .arknightsMusic {
+            arknightsMusic.draw(ctx, time: time, reducedMotion: reduced)
+        } else if set == .arknightsEnemies {
+            arknightsEnemies.draw(ctx, time: time, reducedMotion: reduced)
+        } else if set == .arknightsFurnitures {
+            arknightsFurnitures.draw(ctx, time: time, reducedMotion: reduced)
         } else if set.isAgent {
             agentStage.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else {
