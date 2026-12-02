@@ -14,6 +14,41 @@ extension Notification.Name {
     static let deviceStateChanged = Notification.Name("deviceStateChanged")
 }
 
+enum DisplayGroup: String, CaseIterable, Identifiable, Sendable {
+    case system = "系统监控"
+    case arcade = "AI 游戏厅"
+    case arknights = "明日方舟展馆"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .system: "🖥️"
+        case .arcade: "🕹️"
+        case .arknights: "◆"
+        }
+    }
+
+    var bootStyle: BootIntroRenderer.Style {
+        switch self {
+        case .arcade: .cyberArcade
+        case .system, .arknights: .prtsRhodes
+        }
+    }
+
+    var scenes: [DisplaySet] {
+        DisplaySet.allCases.filter { $0.group == self }
+    }
+}
+
+enum AutoRotateMode: String, CaseIterable, Identifiable, Sendable {
+    case off = "关闭自动轮播"
+    case timer = "按固定时间间隔切换"
+    case smartEvent = "智能节奏（AI 按喷发次数 / 方舟按播完切换）"
+
+    var id: String { rawValue }
+}
+
 enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     case systemMonitor = "System Monitor"
     case wastelandReels = "废土滚筒"
@@ -37,6 +72,20 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
     var isAgent: Bool { self != .systemMonitor }
+
+    var group: DisplayGroup {
+        switch self {
+        case .systemMonitor:
+            return .system
+        case .wastelandReels, .comicSlots, .arcadeRoulette, .fighterArena,
+             .cyberBartender, .coinPusher, .oceanFishing, .clawCrane,
+             .rhythmTaiko, .gachaCapsule:
+            return .arcade
+        case .arknightsModules, .arknightsMedals, .arknightsRelics, .arknightsSkins,
+             .arknightsMaterials, .arknightsMusic, .arknightsEnemies, .arknightsFurnitures:
+            return .arknights
+        }
+    }
     var commandName: String {
         switch self {
         case .systemMonitor: "system"
@@ -122,6 +171,69 @@ final class AppState {
         }
     }
 
+    // Boot intro & scene auto-rotation settings (all persisted to UserDefaults)
+    var bootIntroEnabled: Bool = UserDefaults.standard.object(forKey: "bootIntroEnabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(bootIntroEnabled, forKey: "bootIntroEnabled") }
+    }
+    var autoRotateMode: AutoRotateMode = {
+        let raw = UserDefaults.standard.string(forKey: "autoRotateMode") ?? AutoRotateMode.off.rawValue
+        return AutoRotateMode(rawValue: raw) ?? .off
+    }() {
+        didSet {
+            UserDefaults.standard.set(autoRotateMode.rawValue, forKey: "autoRotateMode")
+            applyRotationSettings()
+        }
+    }
+    var autoRotateIntervalSec: Double = {
+        let val = UserDefaults.standard.double(forKey: "autoRotateIntervalSec")
+        return val > 0 ? val : 180.0
+    }() {
+        didSet {
+            UserDefaults.standard.set(autoRotateIntervalSec, forKey: "autoRotateIntervalSec")
+            applyRotationSettings()
+        }
+    }
+    var arcadeEruptionsPerSwitch: Int = {
+        let val = UserDefaults.standard.integer(forKey: "arcadeEruptionsPerSwitch")
+        return val > 0 ? val : 2
+    }() {
+        didSet {
+            UserDefaults.standard.set(arcadeEruptionsPerSwitch, forKey: "arcadeEruptionsPerSwitch")
+            applyRotationSettings()
+        }
+    }
+    var arknightsUnitsPerSwitch: Int = {
+        let val = UserDefaults.standard.integer(forKey: "arknightsUnitsPerSwitch")
+        return val > 0 ? val : 1
+    }() {
+        didSet {
+            UserDefaults.standard.set(arknightsUnitsPerSwitch, forKey: "arknightsUnitsPerSwitch")
+            applyRotationSettings()
+        }
+    }
+    var enabledArcadeScenes: Set<String> = {
+        if let arr = UserDefaults.standard.stringArray(forKey: "enabledArcadeScenes"), !arr.isEmpty {
+            return Set(arr)
+        }
+        return Set(DisplayGroup.arcade.scenes.map(\.commandName))
+    }() {
+        didSet {
+            UserDefaults.standard.set(Array(enabledArcadeScenes).sorted(), forKey: "enabledArcadeScenes")
+            applyRotationSettings()
+        }
+    }
+    var enabledArknightsScenes: Set<String> = {
+        if let arr = UserDefaults.standard.stringArray(forKey: "enabledArknightsScenes"), !arr.isEmpty {
+            return Set(arr)
+        }
+        return Set(DisplayGroup.arknights.scenes.map(\.commandName))
+    }() {
+        didSet {
+            UserDefaults.standard.set(Array(enabledArknightsScenes).sorted(), forKey: "enabledArknightsScenes")
+            applyRotationSettings()
+        }
+    }
+
     // Show the ambient room screensaver while the screen is locked (persisted).
     var screensaverEnabled: Bool = UserDefaults.standard.object(forKey: "screensaverEnabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(screensaverEnabled, forKey: "screensaverEnabled") }
@@ -181,8 +293,52 @@ final class AppState {
             }
         }
         engine = eng
-        eng.start(set: currentSet, brightness: brightness, interval: refreshInterval, rotate: rotateDisplay)
+        eng.onAutoRotatedScene = { [weak self] newSet in
+            Task { @MainActor in
+                guard let self, self.currentSet != newSet else { return }
+                self.currentSet = newSet
+                NotificationCenter.default.post(name: .deviceStateChanged, object: nil)
+            }
+        }
+        eng.updateRotationConfig(
+            mode: autoRotateMode,
+            intervalSec: autoRotateIntervalSec,
+            arcadeEruptions: arcadeEruptionsPerSwitch,
+            arknightsUnits: arknightsUnitsPerSwitch,
+            arcadePool: enabledArcadeScenes,
+            arknightsPool: enabledArknightsScenes
+        )
+        eng.start(set: currentSet, brightness: brightness, interval: refreshInterval, rotate: rotateDisplay, playBootIntro: bootIntroEnabled)
         eng.setSaverRoomMode(screensaverRoomMode)
+    }
+
+    func applyRotationSettings() {
+        engine?.updateRotationConfig(
+            mode: autoRotateMode,
+            intervalSec: autoRotateIntervalSec,
+            arcadeEruptions: arcadeEruptionsPerSwitch,
+            arknightsUnits: arknightsUnitsPerSwitch,
+            arcadePool: enabledArcadeScenes,
+            arknightsPool: enabledArknightsScenes
+        )
+    }
+
+    func replayBootIntro() {
+        engine?.triggerBootIntro(for: currentSet)
+    }
+
+    func advanceToNextSceneInGroup() {
+        let group = currentSet.group
+        let pool = group == .arcade ? enabledArcadeScenes : enabledArknightsScenes
+        let candidates = group.scenes.filter { pool.isEmpty || pool.contains($0.commandName) }
+        let list = candidates.isEmpty ? group.scenes : candidates
+        guard list.count > 1 else { return }
+        if let idx = list.firstIndex(of: currentSet) {
+            currentSet = list[(idx + 1) % list.count]
+        } else {
+            currentSet = list[0]
+        }
+        applySettings()
     }
 
     func stop() {
@@ -252,6 +408,19 @@ final class DisplayEngine: @unchecked Sendable {
     private var interval: Double = 0.5
     private var rotateDisplay: Bool = false
 
+    // Auto-rotation state (protected by settingsLock)
+    private var rotateMode: AutoRotateMode = .off
+    private var rotateIntervalSec: Double = 180.0
+    private var rotateArcadeEruptions: Int = 2
+    private var rotateArknightsUnits: Int = 1
+    private var rotateArcadePool: Set<String> = []
+    private var rotateArknightsPool: Set<String> = []
+    private var lastSceneSwitchTime: TimeInterval = Date.timeIntervalSinceReferenceDate
+    private var baseEruptionCount: Int = 0
+    private var baseArknightsUnitCount: Int = 0
+
+    var onAutoRotatedScene: (@Sendable (DisplaySet) -> Void)?
+
     // Renderers
     private let monitorRenderer = MonitorRenderer()
 
@@ -259,14 +428,54 @@ final class DisplayEngine: @unchecked Sendable {
         self.statusCallback = statusCallback
     }
 
-    func start(set: DisplaySet, brightness: Int, interval: Double, rotate: Bool) {
+    func updateRotationConfig(
+        mode: AutoRotateMode,
+        intervalSec: Double,
+        arcadeEruptions: Int,
+        arknightsUnits: Int,
+        arcadePool: Set<String>,
+        arknightsPool: Set<String>
+    ) {
+        settingsLock.lock()
+        self.rotateMode = mode
+        self.rotateIntervalSec = max(10.0, intervalSec)
+        self.rotateArcadeEruptions = max(1, arcadeEruptions)
+        self.rotateArknightsUnits = max(1, arknightsUnits)
+        self.rotateArcadePool = arcadePool
+        self.rotateArknightsPool = arknightsPool
+        self.lastSceneSwitchTime = Date.timeIntervalSinceReferenceDate
+        let activeSet = self.currentSet
+        settingsLock.unlock()
+        resetSmartBaselines(for: activeSet)
+    }
+
+    func triggerBootIntro(for set: DisplaySet) {
+        monitorRenderer.triggerBootIntro(for: set)
+    }
+
+    private func resetSmartBaselines(for set: DisplaySet) {
+        let eruptions = monitorRenderer.stageSnapshot().state.eruptions
+        let units = monitorRenderer.arknightsCompletedUnits(for: set)
+        settingsLock.lock()
+        baseEruptionCount = eruptions
+        baseArknightsUnitCount = units
+        lastSceneSwitchTime = Date.timeIntervalSinceReferenceDate
+        settingsLock.unlock()
+    }
+
+    func start(set: DisplaySet, brightness: Int, interval: Double, rotate: Bool, playBootIntro: Bool = true) {
         settingsLock.lock()
         self.currentSet = set
         self.brightness = brightness
         self.interval = interval
         self.rotateDisplay = rotate
+        self.lastSceneSwitchTime = Date.timeIntervalSinceReferenceDate
         settingsLock.unlock()
         monitorRenderer.setDisplaySet(set)
+        if playBootIntro {
+            monitorRenderer.triggerBootIntro(for: set)
+        }
+        resetSmartBaselines(for: set)
 
         usbQueue.async { [weak self] in
             guard let self else { return }
@@ -311,12 +520,84 @@ final class DisplayEngine: @unchecked Sendable {
     func updateSettings(set: DisplaySet, brightness: Int, interval: Double, rotate: Bool) {
         log("[Engine] Settings updated: set=\(set.rawValue), brightness=\(brightness), interval=\(interval), rotate=\(rotate)")
         settingsLock.lock()
+        let prevSet = self.currentSet
         self.currentSet = set
         self.brightness = brightness
         self.interval = interval
         self.rotateDisplay = rotate
         settingsLock.unlock()
         monitorRenderer.setDisplaySet(set)
+        if prevSet != set {
+            monitorRenderer.triggerSceneTransition(for: set)
+            resetSmartBaselines(for: set)
+        }
+    }
+
+    private func evaluateAutoRotationIfNeeded() {
+        settingsLock.lock()
+        let mode = rotateMode
+        let set = currentSet
+        let intervalSec = rotateIntervalSec
+        let targetEruptions = rotateArcadeEruptions
+        let targetUnits = rotateArknightsUnits
+        let arcadePool = rotateArcadePool
+        let arknightsPool = rotateArknightsPool
+        let lastSwitch = lastSceneSwitchTime
+        let baseErupt = baseEruptionCount
+        let baseUnits = baseArknightsUnitCount
+        settingsLock.unlock()
+
+        guard mode != .off else { return }
+        let group = set.group
+        guard group == .arcade || group == .arknights else { return }
+
+        let pool = group == .arcade ? arcadePool : arknightsPool
+        let candidates = group.scenes.filter { pool.isEmpty || pool.contains($0.commandName) }
+        let list = candidates.isEmpty ? group.scenes : candidates
+        guard list.count > 1 else { return }
+
+        let now = Date.timeIntervalSinceReferenceDate
+        var shouldAdvance = false
+
+        switch mode {
+        case .off:
+            return
+        case .timer:
+            if now - lastSwitch >= intervalSec {
+                shouldAdvance = true
+            }
+        case .smartEvent:
+            if group == .arcade {
+                let stage = monitorRenderer.stageSnapshot().state
+                // Switch only after N eruptions have happened AND we are back to calm charging (not mid-eruption)
+                if (stage.eruptions - baseErupt) >= targetEruptions && stage.phase == .charging && (now - lastSwitch) >= 4.0 {
+                    shouldAdvance = true
+                }
+            } else if group == .arknights {
+                let units = monitorRenderer.arknightsCompletedUnits(for: set)
+                if (units - baseUnits) >= targetUnits && (now - lastSwitch) >= 4.0 {
+                    shouldAdvance = true
+                }
+            }
+        }
+
+        if shouldAdvance {
+            let nextSet: DisplaySet
+            if let idx = list.firstIndex(of: set) {
+                nextSet = list[(idx + 1) % list.count]
+            } else {
+                nextSet = list[0]
+            }
+            settingsLock.lock()
+            self.currentSet = nextSet
+            self.lastSceneSwitchTime = now
+            settingsLock.unlock()
+            monitorRenderer.setDisplaySet(nextSet)
+            monitorRenderer.triggerSceneTransition(for: nextSet)
+            resetSmartBaselines(for: nextSet)
+            log("[AutoRotate] \(group.rawValue): \(set.commandName) -> \(nextSet.commandName) (mode=\(mode.rawValue))")
+            onAutoRotatedScene?(nextSet)
+        }
     }
 
     // MARK: - Private (all on usbQueue)
@@ -374,6 +655,7 @@ final class DisplayEngine: @unchecked Sendable {
         var lastSentSet: DisplaySet?
 
         while running {
+            evaluateAutoRotationIfNeeded()
             settingsLock.lock()
             let currentSet = self.currentSet
             let brightness = self.brightness

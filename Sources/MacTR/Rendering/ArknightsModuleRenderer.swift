@@ -18,6 +18,8 @@ import Foundation
 final class ArknightsModuleRenderer {
     private var scrollOffsetPx: Double = 0.0
     private var lastRenderTime: Double = 0.0
+    private var unitScrollAccum: Double = 0.0
+    private(set) var completedUnitCount: Int = 0
 
     // User-configurable enabled module IDs (empty = all 16 enabled) and scroll speed multiplier
     static var enabledModuleIDs: Set<String> {
@@ -70,7 +72,13 @@ final class ArknightsModuleRenderer {
 
         let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
         if activeModules.count > 4 && speed > 0.1 {
-            scrollOffsetPx = (scrollOffsetPx + dt * speed).truncatingRemainder(dividingBy: totalCycleWidth)
+            let delta = dt * speed
+            scrollOffsetPx = (scrollOffsetPx + delta).truncatingRemainder(dividingBy: totalCycleWidth)
+            unitScrollAccum += delta
+            if unitScrollAccum >= pitch * 4.0 {
+                unitScrollAccum -= pitch * 4.0
+                completedUnitCount += 1
+            }
         } else if activeModules.count <= 4 {
             scrollOffsetPx = 0.0
         }

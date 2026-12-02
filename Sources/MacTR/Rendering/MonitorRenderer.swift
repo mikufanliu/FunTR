@@ -32,6 +32,7 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     private let arknightsMusic = ArknightsMusicRenderer()
     private let arknightsEnemies = ArknightsEnemyRenderer()
     private let arknightsFurnitures = ArknightsFurnitureRenderer()
+    private let bootIntro = BootIntroRenderer()
     private var stageScene = AgentStageScene()
     private let stageBegan = Date.timeIntervalSinceReferenceDate
     var stageDemoTime: TimeInterval?
@@ -39,6 +40,51 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
 
     func setDisplaySet(_ set: DisplaySet) {
         lock.lock(); displaySet = set; lock.unlock()
+    }
+
+    func triggerBootIntro(for set: DisplaySet) {
+        let now = Date.timeIntervalSinceReferenceDate
+        renderMutex.lock()
+        bootIntro.triggerBoot(style: set.group.bootStyle, groupTitle: set.group.rawValue, targetTitle: set.rawValue, at: now)
+        renderMutex.unlock()
+    }
+
+    func triggerSceneTransition(for set: DisplaySet) {
+        let now = Date.timeIntervalSinceReferenceDate
+        renderMutex.lock()
+        bootIntro.triggerSceneTransition(style: set.group.bootStyle, targetTitle: set.rawValue, at: now)
+        renderMutex.unlock()
+    }
+
+    func arknightsCompletedUnits(for set: DisplaySet) -> Int {
+        renderMutex.lock(); defer { renderMutex.unlock() }
+        switch set {
+        case .arknightsModules:    return arknightsModules.completedUnitCount
+        case .arknightsMedals:     return arknightsMedals.completedUnitCount
+        case .arknightsRelics:     return arknightsRelics.completedUnitCount
+        case .arknightsSkins:      return arknightsSkins.completedUnitCount
+        case .arknightsMaterials:  return arknightsMaterials.completedUnitCount
+        case .arknightsMusic:      return arknightsMusic.completedUnitCount
+        case .arknightsEnemies:    return arknightsEnemies.completedUnitCount
+        case .arknightsFurnitures: return arknightsFurnitures.completedUnitCount
+        default:                   return 0
+        }
+    }
+
+    /// Render a single deterministic frame of the boot intro at normalized progress (0.0...1.0) for snapshot verification.
+    func renderBootIntroSnapshot(for set: DisplaySet, progress: Double) -> CGImage? {
+        renderMutex.lock(); defer { renderMutex.unlock() }
+        let w = Layout.width, h = Layout.height
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
+        let previewBoot = BootIntroRenderer()
+        let baseTime: TimeInterval = 1000.0
+        previewBoot.triggerBoot(style: set.group.bootStyle, groupTitle: set.group.rawValue, targetTitle: set.rawValue, at: baseTime)
+        previewBoot.drawBootOverlay(ctx, at: baseTime + BootIntroRenderer.introDuration * progress, reducedMotion: false)
+        return ctx.makeImage()
     }
 
     func stageSnapshot() -> AgentStageScene {
@@ -531,6 +577,10 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
             renderWidgets(ctx, cpu: cpu, mem: mem, temp: temp, sys: sys, net: net,
                           agents: agents, audioPlaying: audioPlaying)
         }
+
+        // Scene-switch optical/cyber wipe & theme-adaptive startup animation overlay
+        bootIntro.drawSceneTransitionOverlay(ctx, at: time, reducedMotion: reduced)
+        _ = bootIntro.drawBootOverlay(ctx, at: time, reducedMotion: reduced)
 
         // Dynamic-Island push overlay — drawn last so it floats over anything.
         if let pin = pinService.current() {

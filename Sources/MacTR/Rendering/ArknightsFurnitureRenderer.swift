@@ -32,6 +32,7 @@ final class ArknightsFurnitureRenderer {
     private var cycleCursor: Double = 0.0
     private var scrollOffsetPx: Double = 0.0
     private var lastRenderTime: Double = 0.0
+    private(set) var completedUnitCount: Int = 0
 
     static var layoutMode: LayoutMode {
         get {
@@ -134,9 +135,14 @@ final class ArknightsFurnitureRenderer {
                                                  time: Double,
                                                  reducedMotion: Bool) {
         let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
+        let prevIdx = Int(floor(cycleCursor))
         if themes.count > 1 && speed > 0.1 {
             let cyclesPerSec = speed / 180.0
-            cycleCursor = (cycleCursor + dt * cyclesPerSec).truncatingRemainder(dividingBy: Double(themes.count))
+            let nextCursor = cycleCursor + dt * cyclesPerSec
+            if Int(floor(nextCursor)) != prevIdx {
+                completedUnitCount += 1
+            }
+            cycleCursor = nextCursor.truncatingRemainder(dividingBy: Double(themes.count))
         }
 
         let baseIdx = Int(floor(cycleCursor)) % themes.count

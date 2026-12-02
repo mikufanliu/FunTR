@@ -22,6 +22,37 @@ final class ArknightsSkinRenderer {
 
     private var cycleCursor: Double = 0.0
     private var lastRenderTime: Double = 0.0
+    private var bgCycleCursor: Double = 0.0
+    private(set) var completedUnitCount: Int = 0
+
+    /// Background switch frequency in seconds:
+    ///   `0`  = follow active skin transition (default)
+    ///   `-1` = locked (never auto-switch, stay on first enabled theme or `uiThemeId`)
+    ///   `>0` = independent timer in seconds (e.g. 15s / 30s / 60s / 180s)
+    static var backgroundSwitchIntervalSec: Double {
+        get {
+            if UserDefaults.standard.object(forKey: "arknightsSkinBgIntervalSec") == nil {
+                return 0.0
+            }
+            return UserDefaults.standard.double(forKey: "arknightsSkinBgIntervalSec")
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "arknightsSkinBgIntervalSec")
+        }
+    }
+
+    static var enabledUIThemeIDs: Set<String> {
+        get {
+            guard let arr = UserDefaults.standard.stringArray(forKey: "arknightsEnabledSkinUIThemes"),
+                  !arr.isEmpty else {
+                return Set(ArknightsSkinAsset.uiThemes.map(\.id))
+            }
+            return Set(arr)
+        }
+        set {
+            UserDefaults.standard.set(Array(newValue).sorted(), forKey: "arknightsEnabledSkinUIThemes")
+        }
+    }
 
     static var uiThemeId: String {
         get {
@@ -93,14 +124,25 @@ final class ArknightsSkinRenderer {
         let activeSkins = filtered.isEmpty ? ArknightsSkinAsset.skins : filtered
 
         let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
+        let prevIdx = Int(floor(cycleCursor))
         if activeSkins.count > 1 && speed > 0.1 {
             // At default speed 30, each skin gets a full ~6.0 second showcase cycle (nearly 5 seconds of stationary center dwell!)
             let cyclesPerSec = speed / 180.0
-            cycleCursor = (cycleCursor + dt * cyclesPerSec).truncatingRemainder(dividingBy: Double(activeSkins.count))
+            let nextCursor = cycleCursor + dt * cyclesPerSec
+            if Int(floor(nextCursor)) != prevIdx {
+                completedUnitCount += 1
+            }
+            cycleCursor = nextCursor.truncatingRemainder(dividingBy: Double(activeSkins.count))
+        } else if activeSkins.count == 1 && speed > 0.1 {
+            let nextCursor = cycleCursor + dt * (speed / 180.0)
+            if Int(floor(nextCursor)) != prevIdx {
+                completedUnitCount += 1
+            }
+            cycleCursor = nextCursor.truncatingRemainder(dividingBy: 1.0)
         }
 
-        let baseIdx = Int(floor(cycleCursor))
-        let rawPhase = cycleCursor - Double(baseIdx)
+        let baseIdx = Int(floor(cycleCursor)) % max(1, activeSkins.count)
+        let rawPhase = cycleCursor - floor(cycleCursor)
 
         // Dwell-and-Glide easing:
         // For the first 78% of each cycle (`rawPhase` in `0.0 .. 0.78`), `easedFrac == 0.0` so the center skin stays completely still in the spotlight!
@@ -114,8 +156,8 @@ final class ArknightsSkinRenderer {
             easedFrac = t * t * (3.0 - 2.0 * t)
         }
 
-        // 1. Official Arknights Home UI Theme Background (`1920 × 480`)
-        drawOfficialUIThemeBackdrop(ctx, activeIndex: baseIdx, transitionFrac: easedFrac)
+        // 1. Official Arknights Home UI Theme Background (`1920 × 480`) with independent pool & frequency
+        drawOfficialUIThemeBackdrop(ctx, activeIndex: baseIdx, transitionFrac: easedFrac, dt: dt, reducedMotion: reducedMotion)
 
         if Self.layoutMode == .wideSplash {
             drawDwellCenterSpotlight(ctx, skins: activeSkins, baseIdx: baseIdx, frac: easedFrac, time: time, reducedMotion: reducedMotion)
@@ -126,20 +168,53 @@ final class ArknightsSkinRenderer {
 
     // MARK: - 1. Official PRTS Home Screen UI Theme Backdrop (`彼端 / 秘海 / 商业 / 庆典 / 显扬 / 山岳 / 青穰 / 意塑`)
 
-    private func drawOfficialUIThemeBackdrop(_ ctx: CGContext, activeIndex: Int, transitionFrac: Double) {
+    private func drawOfficialUIThemeBackdrop(_ ctx: CGContext, activeIndex: Int, transitionFrac: Double, dt: Double, reducedMotion: Bool) {
         let fullRect = CGRect(x: 0, y: 0, width: 1920, height: 480)
-        let themes = ArknightsSkinAsset.uiThemes
-        guard !themes.isEmpty else {
+        let allThemes = ArknightsSkinAsset.uiThemes
+        guard !allThemes.isEmpty else {
             ctx.setFillColor(CGColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1.0))
             ctx.fill(fullRect)
             return
         }
 
+        let enabledThemeSet = Self.enabledUIThemeIDs
+        let pooledThemes = allThemes.filter { enabledThemeSet.contains($0.id) }
+        let themes = pooledThemes.isEmpty ? allThemes : pooledThemes
+
         let chosenId = Self.uiThemeId
-        if chosenId != "auto", let matched = themes.first(where: { $0.id == chosenId }) {
+        let bgInterval = Self.backgroundSwitchIntervalSec
+
+        if chosenId != "auto", let matched = allThemes.first(where: { $0.id == chosenId }) {
             drawCGImage(ctx, matched.image, in: fullRect)
+        } else if bgInterval < 0 || themes.count == 1 {
+            // Locked to first enabled theme in the pool
+            drawCGImage(ctx, themes[0].image, in: fullRect)
+        } else if bgInterval > 0.5 {
+            // Independent timed background rotation within the selected background pool
+            if !reducedMotion {
+                bgCycleCursor = (bgCycleCursor + dt / bgInterval).truncatingRemainder(dividingBy: Double(themes.count))
+            }
+            let bgIdxA = Int(floor(bgCycleCursor)) % themes.count
+            let bgIdxB = (bgIdxA + 1) % themes.count
+            let bgRaw = bgCycleCursor - floor(bgCycleCursor)
+            // Cross-fade during final 1.2s of the interval
+            let fadeFrac = min(0.35, 1.2 / bgInterval)
+            let bgFade: Double
+            if bgRaw > 1.0 - fadeFrac {
+                let u = (bgRaw - (1.0 - fadeFrac)) / fadeFrac
+                bgFade = u * u * (3.0 - 2.0 * u)
+            } else {
+                bgFade = 0.0
+            }
+            drawCGImage(ctx, themes[bgIdxA].image, in: fullRect)
+            if bgFade > 0.01 && bgIdxA != bgIdxB {
+                ctx.saveGState()
+                ctx.setAlpha(CGFloat(bgFade))
+                drawCGImage(ctx, themes[bgIdxB].image, in: fullRect)
+                ctx.restoreGState()
+            }
         } else {
-            // Auto mode: pair each skin with an official Arknights UI theme backdrop and cross-fade smoothly during transitions
+            // Follow skin transition (0.0): pair each skin with a theme from the enabled background pool
             let idxA = activeIndex % themes.count
             let idxB = (activeIndex + 1) % themes.count
             drawCGImage(ctx, themes[idxA].image, in: fullRect)

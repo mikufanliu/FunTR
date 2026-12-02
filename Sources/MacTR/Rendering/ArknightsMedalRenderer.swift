@@ -28,6 +28,8 @@ final class ArknightsMedalRenderer {
 
     private var scrollOffsetPx: Double = 0.0
     private var lastRenderTime: Double = 0.0
+    private var unitScrollAccum: Double = 0.0
+    private(set) var completedUnitCount: Int = 0
 
     static var scrollSpeedPtsPerSec: Double {
         get {
@@ -112,7 +114,13 @@ final class ArknightsMedalRenderer {
 
         let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
         if speed > 0.1 {
-            scrollOffsetPx += dt * speed
+            let delta = dt * speed
+            scrollOffsetPx += delta
+            unitScrollAccum += delta
+            if unitScrollAccum >= 1920.0 {
+                unitScrollAccum -= 1920.0
+                completedUnitCount += 1
+            }
         }
 
         if mode == .customHoneycomb {

@@ -135,7 +135,10 @@ struct MacTREntry {
             for _ in 0..<30 { _ = renderer.render(); Thread.sleep(forTimeInterval: 0.1) }
 
             let image: CGImage?
-            if let cores = simCores {
+            if CommandLine.arguments.contains("--boot-intro") {
+                let targetSet = DisplaySet.initial()
+                image = renderer.renderBootIntroSnapshot(for: targetSet, progress: 0.62)
+            } else if let cores = simCores {
                 log("[Snapshot] Simulating \(cores) cores")
                 image = renderer.renderSimulated(coreCount: cores)
             } else {
@@ -422,12 +425,59 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         menu.addItem(.separator())
 
-        for set in DisplaySet.allCases {
+        // Display Groups — clean 3-tier menu instead of a 19-item flat wall
+        let sysItem = NSMenuItem(title: "🖥️ 系统监控 (System Monitor)", action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
+        sysItem.target = self
+        sysItem.representedObject = DisplaySet.systemMonitor.rawValue
+        menu.addItem(sysItem)
+
+        // Arcade Hall Submenu (10 scenes)
+        let arcadeMenu = NSMenu()
+        for set in DisplayGroup.arcade.scenes {
             let item = NSMenuItem(title: set.rawValue, action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = set.rawValue
-            menu.addItem(item)
+            arcadeMenu.addItem(item)
         }
+        let arcadeRoot = NSMenuItem(title: "🕹️ AI 游戏厅 (10 场景)", action: nil, keyEquivalent: "")
+        arcadeRoot.submenu = arcadeMenu
+        arcadeRoot.representedObject = "group:\(DisplayGroup.arcade.rawValue)"
+        menu.addItem(arcadeRoot)
+
+        // Arknights Gallery Submenu (8 scenes)
+        let arknightsMenu = NSMenu()
+        for set in DisplayGroup.arknights.scenes {
+            let item = NSMenuItem(title: set.rawValue, action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = set.rawValue
+            arknightsMenu.addItem(item)
+        }
+        let arknightsRoot = NSMenuItem(title: "◆ 明日方舟展馆 (8 场景)", action: nil, keyEquivalent: "")
+        arknightsRoot.submenu = arknightsMenu
+        arknightsRoot.representedObject = "group:\(DisplayGroup.arknights.rawValue)"
+        menu.addItem(arknightsRoot)
+
+        // Auto-Rotation Submenu
+        let rotateMenu = NSMenu()
+        for mode in AutoRotateMode.allCases {
+            let mItem = NSMenuItem(title: mode.rawValue, action: #selector(selectAutoRotateMode(_:)), keyEquivalent: "")
+            mItem.target = self
+            mItem.representedObject = "rotateMode:\(mode.rawValue)"
+            rotateMenu.addItem(mItem)
+        }
+        rotateMenu.addItem(.separator())
+        let nextSceneItem = NSMenuItem(title: "⏭️ 立即切换下一个场景", action: #selector(nextSceneInGroup), keyEquivalent: "n")
+        nextSceneItem.target = self
+        rotateMenu.addItem(nextSceneItem)
+        let replayBootItem = NSMenuItem(title: "⚡ 重播主题启动动画", action: #selector(replayBootIntro), keyEquivalent: "b")
+        replayBootItem.target = self
+        rotateMenu.addItem(replayBootItem)
+
+        let rotateRoot = NSMenuItem(title: "🔁 场景轮播与启动动画", action: nil, keyEquivalent: "")
+        rotateRoot.submenu = rotateMenu
+        rotateRoot.representedObject = "rotateRoot"
+        menu.addItem(rotateRoot)
+
         menu.addItem(.separator())
 
         // LCD Color Calibration Submenu — instant switching on the real LCD
@@ -495,18 +545,58 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         // Reconnect visibility
         reconnectItem.isHidden = appState.isConnected
+        let activeGroup = appState.currentSet.group
         for item in menu.items {
-            if let name = item.representedObject as? String {
-                item.state = name == appState.currentSet.rawValue ? .on : .off
+            if let tag = item.representedObject as? String {
+                if tag == DisplaySet.systemMonitor.rawValue {
+                    item.state = appState.currentSet == .systemMonitor ? .on : .off
+                } else if tag == "group:\(DisplayGroup.arcade.rawValue)" {
+                    item.state = activeGroup == .arcade ? .on : .off
+                    item.title = activeGroup == .arcade
+                        ? "🕹️ AI 游戏厅 · \(appState.currentSet.rawValue)"
+                        : "🕹️ AI 游戏厅 (10 场景)"
+                } else if tag == "group:\(DisplayGroup.arknights.rawValue)" {
+                    item.state = activeGroup == .arknights ? .on : .off
+                    item.title = activeGroup == .arknights
+                        ? "◆ 明日方舟展馆 · \(appState.currentSet.rawValue)"
+                        : "◆ 明日方舟展馆 (8 场景)"
+                } else if tag == "rotateRoot" {
+                    item.title = appState.autoRotateMode == .off
+                        ? "🔁 场景轮播与启动动画"
+                        : "🔁 轮播中 · \(appState.autoRotateMode == .timer ? "\(Int(appState.autoRotateIntervalSec))s" : "智能节奏")"
+                }
             }
             if let sub = item.submenu {
                 for pItem in sub.items {
-                    if let pName = pItem.representedObject as? String {
-                        pItem.state = pName == appState.lcdColorProfile.rawValue ? .on : .off
+                    guard let pTag = pItem.representedObject as? String else { continue }
+                    if pTag.hasPrefix("rotateMode:") {
+                        let raw = String(pTag.dropFirst("rotateMode:".count))
+                        pItem.state = raw == appState.autoRotateMode.rawValue ? .on : .off
+                    } else if DisplaySet(rawValue: pTag) != nil {
+                        pItem.state = pTag == appState.currentSet.rawValue ? .on : .off
+                    } else if LCDColorProfile(rawValue: pTag) != nil {
+                        pItem.state = pTag == appState.lcdColorProfile.rawValue ? .on : .off
                     }
                 }
             }
         }
+    }
+
+    @objc private func selectAutoRotateMode(_ sender: NSMenuItem) {
+        guard let tag = sender.representedObject as? String,
+              tag.hasPrefix("rotateMode:"),
+              let mode = AutoRotateMode(rawValue: String(tag.dropFirst("rotateMode:".count))) else { return }
+        appState.autoRotateMode = mode
+        updateMenuItems()
+    }
+
+    @objc private func nextSceneInGroup() {
+        appState.advanceToNextSceneInGroup()
+        updateMenuItems()
+    }
+
+    @objc private func replayBootIntro() {
+        appState.replayBootIntro()
     }
 
     @objc private func selectDisplaySet(_ sender: NSMenuItem) {

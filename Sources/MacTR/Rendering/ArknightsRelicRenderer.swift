@@ -31,6 +31,8 @@ final class ArknightsRelicRenderer {
 
     private var scrollOffsetPx: Double = 0.0
     private var lastRenderTime: Double = 0.0
+    private var unitScrollAccum: Double = 0.0
+    private(set) var completedUnitCount: Int = 0
 
     static var topicFilter: TopicFilter {
         get {
@@ -141,7 +143,13 @@ final class ArknightsRelicRenderer {
 
         let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
         if totalCols > 5 && speed > 0.1 {
-            scrollOffsetPx = (scrollOffsetPx + dt * speed).truncatingRemainder(dividingBy: totalCycle)
+            let delta = dt * speed
+            scrollOffsetPx = (scrollOffsetPx + delta).truncatingRemainder(dividingBy: totalCycle)
+            unitScrollAccum += delta
+            if unitScrollAccum >= pitch * 5.0 {
+                unitScrollAccum -= pitch * 5.0
+                completedUnitCount += 1
+            }
         } else if totalCols <= 5 {
             scrollOffsetPx = 0.0
         }

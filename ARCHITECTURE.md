@@ -51,6 +51,20 @@
 | `.arknightsEnemies` | `方舟红门领袖` | `enemies` | `ArknightsEnemyRenderer.swift` + `ArknightsEnemyAsset.swift` | **48 位传奇敌方领袖（BOSS）**（爱国者、霜星、塔露拉、奎隆、伊莎玛拉等）：红门威胁聚焦台 + 官方四维属性评级（`生 S+ / 攻 S+ / 防 S / 抗 A`）雷达图与机制档案 |
 | `.arknightsFurnitures` | `方舟基建家具` | `furnitures` | `ArknightsFurnitureRenderer.swift` + `ArknightsFurnitureAsset.swift` | **44 套官方基建宿舍主题 + 263 张原生超清（226×169）单件家具立绘**：左侧以 `1:1` 原生点对点尺寸（`532×178`）渲染全景房间（杜绝拉伸模糊），右侧 `3×2` 展柜陈列 6 大核心家具单品、单件氛围加成与设定文案 |
 
+### C. 菜单分组、自动轮播与主题启动动画 (`DisplayGroup` / `AutoRotateMode` / `BootIntroRenderer`)
+
+- **3 级菜单分类 (`DisplayGroup`)**：
+  - `🖥️ 系统监控`（`.systemMonitor`）
+  - `🕹️ AI 游戏厅`（10 套街机互动场景）
+  - `◆ 明日方舟展馆`（8 套方舟原生图鉴场景）
+- **双模式组内自动轮播 (`AutoRotateMode`)**：
+  - `.off`：关闭自动轮播
+  - `.timer`：按固定时间间隔切换（30s / 1m / 3m / 5m / 10m）
+  - `.smartEvent`：智能节奏切换——**AI 游戏厅**按累计喷发次数（`arcadeEruptionsPerSwitch`，等待当前喷发完整回落到充能态再切机台）；**明日方舟展馆**按展示单元播完计数（`arknightsUnitsPerSwitch`，如时装/唱机/材料/家具/领袖聚焦播完 N 个或长卷滚完 N 屏后自动切换下一展馆）。
+  - 支持在 Settings 中勾选参与轮播的场景池（`enabledArcadeScenes` / `enabledArknightsScenes`），以及时装背景池（`enabledUIThemeIDs`）与背景独立切换频率（`backgroundSwitchIntervalSec`）。
+- **主题自适应启动动画与场景切换转场 (`BootIntroRenderer.swift`)**：
+  - 启动或重播时根据当前分组自动播放 **3.4 秒** 1920×480 启动动画（方舟/系统监控播 **罗德岛 PRTS 神经连接启动**；AI 游戏厅播 **赛博霓虹街机开机自检**），可通过 `--boot-intro --snapshot <path.png>` 离线快照或在菜单栏一键重播。
+
 ---
 
 ## 3. 代码目录与职责边界

@@ -29,6 +29,8 @@ final class ArknightsEnemyRenderer {
 
     private var scrollOffsetPx: Double = 0.0
     private var lastRenderTime: Double = 0.0
+    private var lastSpotlightIdx: Int = -1
+    private(set) var completedUnitCount: Int = 0
 
     static var layoutMode: LayoutMode {
         get {
@@ -110,6 +112,10 @@ final class ArknightsEnemyRenderer {
             let totalPhase = max(0.0, time) / spotlightCycleSec
             spotlightIdx = Int(floor(totalPhase)) % activeBosses.count
             spotlightPhase = totalPhase - floor(totalPhase)
+            if lastSpotlightIdx >= 0 && spotlightIdx != lastSpotlightIdx {
+                completedUnitCount += 1
+            }
+            lastSpotlightIdx = spotlightIdx
         }
 
         drawRedGateTerminalBackdrop(ctx, spotlightIndex: spotlightIdx, time: time, reducedMotion: reducedMotion)

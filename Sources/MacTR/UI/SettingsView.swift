@@ -25,6 +25,8 @@ struct SettingsView: View {
     @State private var relicScrollSpeed: Double = ArknightsRelicRenderer.scrollSpeedPtsPerSec
     @State private var skinLayoutMode: ArknightsSkinRenderer.LayoutMode = ArknightsSkinRenderer.layoutMode
     @State private var skinUIThemeId: String = ArknightsSkinRenderer.uiThemeId
+    @State private var skinBgIntervalSec: Double = ArknightsSkinRenderer.backgroundSwitchIntervalSec
+    @State private var enabledSkinUIThemes: Set<String> = ArknightsSkinRenderer.enabledUIThemeIDs
     @State private var enabledSkins: Set<String> = ArknightsSkinRenderer.enabledSkinIDs
     @State private var skinScrollSpeed: Double = ArknightsSkinRenderer.scrollSpeedPtsPerSec
     @State private var skinCenterScale: Double = ArknightsSkinRenderer.centerScaleMultiplier
@@ -33,10 +35,13 @@ struct SettingsView: View {
     @State private var materialScrollSpeed: Double = ArknightsMaterialRenderer.scrollSpeedPtsPerSec
     @State private var musicLayoutMode: ArknightsMusicRenderer.LayoutMode = ArknightsMusicRenderer.layoutMode
     @State private var musicScrollSpeed: Double = ArknightsMusicRenderer.scrollSpeedPtsPerSec
+    @State private var enabledAlbums: Set<String> = ArknightsMusicRenderer.enabledAlbumIDs
     @State private var enemyLayoutMode: ArknightsEnemyRenderer.LayoutMode = ArknightsEnemyRenderer.layoutMode
     @State private var enemyScrollSpeed: Double = ArknightsEnemyRenderer.scrollSpeedPtsPerSec
+    @State private var enabledEnemies: Set<String> = ArknightsEnemyRenderer.enabledEnemyIDs
     @State private var furnitureLayoutMode: ArknightsFurnitureRenderer.LayoutMode = ArknightsFurnitureRenderer.layoutMode
     @State private var furnitureScrollSpeed: Double = ArknightsFurnitureRenderer.scrollSpeedPtsPerSec
+    @State private var enabledFurnitures: Set<String> = ArknightsFurnitureRenderer.enabledThemeIDs
 
     var body: some View {
         TabView {
@@ -56,7 +61,7 @@ struct SettingsView: View {
                 aboutView
             }
         }
-        .frame(width: 520, height: 400)
+        .frame(width: 580, height: 520)
         .onAppear { reloadWallpapers() }
     }
 
@@ -98,14 +103,106 @@ struct SettingsView: View {
 
     private var displaySettings: some View {
         Form {
-            Section("Display Set") {
-                Picker("显示场景", selection: $state.currentSet) {
-                    ForEach(DisplaySet.allCases) { set in
+            Section("主题分组与显示场景") {
+                Picker("主题分组", selection: Binding(
+                    get: { state.currentSet.group },
+                    set: { newGroup in
+                        if state.currentSet.group != newGroup, let first = newGroup.scenes.first {
+                            state.currentSet = first
+                            state.applySettings()
+                        }
+                    }
+                )) {
+                    ForEach(DisplayGroup.allCases) { group in
+                        Text("\(group.icon) \(group.rawValue)").tag(group)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Picker("当前场景", selection: $state.currentSet) {
+                    ForEach(state.currentSet.group.scenes) { set in
                         Text(set.rawValue).tag(set)
                     }
                 }
                 .onChange(of: state.currentSet) {
                     state.applySettings()
+                }
+            }
+
+            Section("自动轮播与启动动画") {
+                Toggle("开机/启动时播放主题自适应启动动画", isOn: $state.bootIntroEnabled)
+                HStack {
+                    Button("⚡ 立即预览启动动画") {
+                        state.replayBootIntro()
+                    }
+                    if state.currentSet.group != .system {
+                        Button("⏭️ 切换组内下一场景") {
+                            state.advanceToNextSceneInGroup()
+                        }
+                    }
+                }
+
+                if state.currentSet.group != .system {
+                    Picker("组内自动轮播", selection: $state.autoRotateMode) {
+                        ForEach(AutoRotateMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+
+                    if state.autoRotateMode == .timer {
+                        Picker("定时切换间隔", selection: $state.autoRotateIntervalSec) {
+                            Text("30 秒").tag(30.0)
+                            Text("1 分钟").tag(60.0)
+                            Text("3 分钟 (推荐)").tag(180.0)
+                            Text("5 分钟").tag(300.0)
+                            Text("10 分钟").tag(600.0)
+                        }
+                    } else if state.autoRotateMode == .smartEvent {
+                        if state.currentSet.group == .arcade {
+                            Stepper("AI 游戏厅：每喷发 \(state.arcadeEruptionsPerSwitch) 次自动换下一台街机",
+                                    value: $state.arcadeEruptionsPerSwitch, in: 1...10)
+                            Text("等待当前喷发完全结束、回到充能态后再切机台，不会打断正在播出的特效。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else if state.currentSet.group == .arknights {
+                            Stepper("方舟展馆：播完 \(state.arknightsUnitsPerSwitch) 个展示单元后自动切换下一馆",
+                                    value: $state.arknightsUnitsPerSwitch, in: 1...8)
+                            Text("时装/唱机/材料/家具/领袖按单个聚焦播完计数；模组/蚀刻章/藏品墙按滚完一整屏计数。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    // Pool selector for the active group
+                    if state.autoRotateMode != .off {
+                        let group = state.currentSet.group
+                        DisclosureGroup("参与轮播的场景池 (\(group == .arcade ? state.enabledArcadeScenes.count : state.enabledArknightsScenes.count)/\(group.scenes.count))") {
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                                ForEach(group.scenes) { scene in
+                                    Toggle(isOn: Binding(
+                                        get: {
+                                            group == .arcade
+                                                ? state.enabledArcadeScenes.contains(scene.commandName)
+                                                : state.enabledArknightsScenes.contains(scene.commandName)
+                                        },
+                                        set: { isOn in
+                                            if group == .arcade {
+                                                if isOn { state.enabledArcadeScenes.insert(scene.commandName) }
+                                                else if state.enabledArcadeScenes.count > 1 { state.enabledArcadeScenes.remove(scene.commandName) }
+                                            } else {
+                                                if isOn { state.enabledArknightsScenes.insert(scene.commandName) }
+                                                else if state.enabledArknightsScenes.count > 1 { state.enabledArknightsScenes.remove(scene.commandName) }
+                                            }
+                                        }
+                                    )) {
+                                        Text(scene.rawValue).font(.caption)
+                                    }
+                                    .toggleStyle(.checkbox)
+                                }
+                            }
+                            .padding(.top, 4)
+                        }
+                    }
                 }
             }
 
@@ -169,16 +266,6 @@ struct SettingsView: View {
                         ArknightsMedalRenderer.boardMode = newVal
                     }
                     HStack {
-                        Text("立绘放大倍率")
-                        Slider(value: $skinCenterScale, in: 1.0...1.85, step: 0.05)
-                            .onChange(of: skinCenterScale) { _, newVal in
-                                ArknightsSkinRenderer.centerScaleMultiplier = newVal
-                            }
-                        Text(String(format: "%.2fx", skinCenterScale))
-                            .monospacedDigit()
-                            .frame(width: 64, alignment: .trailing)
-                    }
-                    HStack {
                         Text("滚动速度")
                         Slider(value: $medalScrollSpeed, in: 0...120, step: 6)
                             .onChange(of: medalScrollSpeed) { _, newVal in
@@ -236,16 +323,6 @@ struct SettingsView: View {
                         ArknightsRelicRenderer.topicFilter = newVal
                     }
                     HStack {
-                        Text("立绘放大倍率")
-                        Slider(value: $skinCenterScale, in: 1.0...1.85, step: 0.05)
-                            .onChange(of: skinCenterScale) { _, newVal in
-                                ArknightsSkinRenderer.centerScaleMultiplier = newVal
-                            }
-                        Text(String(format: "%.2fx", skinCenterScale))
-                            .monospacedDigit()
-                            .frame(width: 64, alignment: .trailing)
-                    }
-                    HStack {
                         Text("滚动速度")
                         Slider(value: $relicScrollSpeed, in: 0...120, step: 6)
                             .onChange(of: relicScrollSpeed) { _, newVal in
@@ -293,16 +370,65 @@ struct SettingsView: View {
 
 
             if state.currentSet == .arknightsSkins {
-                Section("方舟动态皮肤陈列馆设置 (12套官方界面主题背景 + 全屏动态立绘)") {
-                    Picker("主界面背景主题", selection: $skinUIThemeId) {
-                        Text("随皮肤自动轮换 (12套官方背景)").tag("auto")
+                Section("方舟动态皮肤陈列馆设置 (背景池 / 切换频率 / 皮肤池)") {
+                    Picker("背景显示方式", selection: $skinUIThemeId) {
+                        Text("按背景池自动轮换 (\(enabledSkinUIThemes.count)/\(ArknightsSkinAsset.uiThemes.count)套)").tag("auto")
                         ForEach(ArknightsSkinAsset.uiThemes) { theme in
-                            Text(theme.name).tag(theme.id)
+                            Text("固定：\(theme.name)").tag(theme.id)
                         }
                     }
                     .onChange(of: skinUIThemeId) { _, newVal in
                         ArknightsSkinRenderer.uiThemeId = newVal
                     }
+
+                    if skinUIThemeId == "auto" {
+                        Picker("背景切换频率", selection: $skinBgIntervalSec) {
+                            Text("随皮肤同步切换 (默认)").tag(0.0)
+                            Text("每 15 秒切换背景").tag(15.0)
+                            Text("每 30 秒切换背景").tag(30.0)
+                            Text("每 1 分钟切换背景").tag(60.0)
+                            Text("每 3 分钟切换背景").tag(180.0)
+                            Text("锁定不切换").tag(-1.0)
+                        }
+                        .onChange(of: skinBgIntervalSec) { _, newVal in
+                            ArknightsSkinRenderer.backgroundSwitchIntervalSec = newVal
+                        }
+
+                        DisclosureGroup("背景池选择 (\(enabledSkinUIThemes.count)/\(ArknightsSkinAsset.uiThemes.count))") {
+                            HStack {
+                                Button("全选背景") {
+                                    enabledSkinUIThemes = Set(ArknightsSkinAsset.uiThemes.map(\.id))
+                                    ArknightsSkinRenderer.enabledUIThemeIDs = enabledSkinUIThemes
+                                }
+                                Button("只留前 4 套") {
+                                    enabledSkinUIThemes = Set(ArknightsSkinAsset.uiThemes.prefix(4).map(\.id))
+                                    ArknightsSkinRenderer.enabledUIThemeIDs = enabledSkinUIThemes
+                                }
+                            }
+                            .padding(.vertical, 2)
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                                ForEach(ArknightsSkinAsset.uiThemes) { theme in
+                                    Toggle(isOn: Binding(
+                                        get: { enabledSkinUIThemes.contains(theme.id) },
+                                        set: { isOn in
+                                            if isOn {
+                                                enabledSkinUIThemes.insert(theme.id)
+                                            } else if enabledSkinUIThemes.count > 1 {
+                                                enabledSkinUIThemes.remove(theme.id)
+                                            }
+                                            ArknightsSkinRenderer.enabledUIThemeIDs = enabledSkinUIThemes
+                                        }
+                                    )) {
+                                        Text(theme.name)
+                                            .font(.caption)
+                                            .lineLimit(1)
+                                    }
+                                    .toggleStyle(.checkbox)
+                                }
+                            }
+                        }
+                    }
+
                     Picker("橱窗版式", selection: $skinLayoutMode) {
                         ForEach(ArknightsSkinRenderer.LayoutMode.allCases) { lm in
                             Text(lm.rawValue).tag(lm)
@@ -332,7 +458,7 @@ struct SettingsView: View {
                             .frame(width: 64, alignment: .trailing)
                     }
                     HStack {
-                        Button("全选 \(ArknightsSkinAsset.skins.count) 套真动态立绘") {
+                        Button("全选 \(ArknightsSkinAsset.skins.count) 套") {
                             enabledSkins = Set(ArknightsSkinAsset.skins.map(\.id))
                             ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
                         }
@@ -422,6 +548,37 @@ struct SettingsView: View {
                             .monospacedDigit()
                             .frame(width: 64, alignment: .trailing)
                     }
+                    DisclosureGroup("唱片池选择 (\(enabledAlbums.count)/\(ArknightsMusicAsset.albums.count))") {
+                        HStack {
+                            Button("全选专辑") {
+                                enabledAlbums = Set(ArknightsMusicAsset.albums.map(\.id))
+                                ArknightsMusicRenderer.enabledAlbumIDs = enabledAlbums
+                            }
+                            Button("只留前 12 张") {
+                                enabledAlbums = Set(ArknightsMusicAsset.albums.prefix(12).map(\.id))
+                                ArknightsMusicRenderer.enabledAlbumIDs = enabledAlbums
+                            }
+                        }
+                        .padding(.vertical, 2)
+                        ScrollView {
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                                ForEach(ArknightsMusicAsset.albums) { album in
+                                    Toggle(isOn: Binding(
+                                        get: { enabledAlbums.contains(album.id) },
+                                        set: { isOn in
+                                            if isOn { enabledAlbums.insert(album.id) }
+                                            else if enabledAlbums.count > 1 { enabledAlbums.remove(album.id) }
+                                            ArknightsMusicRenderer.enabledAlbumIDs = enabledAlbums
+                                        }
+                                    )) {
+                                        Text(album.title).font(.caption).lineLimit(1)
+                                    }
+                                    .toggleStyle(.checkbox)
+                                }
+                            }
+                        }
+                        .frame(height: 140)
+                    }
                 }
             }
 
@@ -445,11 +602,42 @@ struct SettingsView: View {
                             .monospacedDigit()
                             .frame(width: 64, alignment: .trailing)
                     }
+                    DisclosureGroup("红门领袖池 (\(enabledEnemies.count)/\(ArknightsEnemyAsset.bosses.count))") {
+                        HStack {
+                            Button("全选领袖") {
+                                enabledEnemies = Set(ArknightsEnemyAsset.bosses.map(\.id))
+                                ArknightsEnemyRenderer.enabledEnemyIDs = enabledEnemies
+                            }
+                            Button("只留前 12 位") {
+                                enabledEnemies = Set(ArknightsEnemyAsset.bosses.prefix(12).map(\.id))
+                                ArknightsEnemyRenderer.enabledEnemyIDs = enabledEnemies
+                            }
+                        }
+                        .padding(.vertical, 2)
+                        ScrollView {
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                                ForEach(ArknightsEnemyAsset.bosses) { boss in
+                                    Toggle(isOn: Binding(
+                                        get: { enabledEnemies.contains(boss.id) },
+                                        set: { isOn in
+                                            if isOn { enabledEnemies.insert(boss.id) }
+                                            else if enabledEnemies.count > 1 { enabledEnemies.remove(boss.id) }
+                                            ArknightsEnemyRenderer.enabledEnemyIDs = enabledEnemies
+                                        }
+                                    )) {
+                                        Text("[\(boss.indexCode)] \(boss.name)").font(.caption).lineLimit(1)
+                                    }
+                                    .toggleStyle(.checkbox)
+                                }
+                            }
+                        }
+                        .frame(height: 140)
+                    }
                 }
             }
 
             if state.currentSet == .arknightsFurnitures {
-                Section("罗德岛基建家具样板间设置 (44套官方全景宿舍主题 + 5000氛围值清单)") {
+                Section("罗德岛基建家具样板间设置 (44套官方全景宿舍主题 + 263件高清单品)") {
                     Picker("样板间版式", selection: $furnitureLayoutMode) {
                         ForEach(ArknightsFurnitureRenderer.LayoutMode.allCases) { lm in
                             Text(lm.rawValue).tag(lm)
@@ -467,6 +655,37 @@ struct SettingsView: View {
                         Text(furnitureScrollSpeed == 0 ? "静止" : "\(Int(furnitureScrollSpeed)) px/s")
                             .monospacedDigit()
                             .frame(width: 64, alignment: .trailing)
+                    }
+                    DisclosureGroup("宿舍主题池 (\(enabledFurnitures.count)/\(ArknightsFurnitureAsset.themes.count))") {
+                        HStack {
+                            Button("全选主题") {
+                                enabledFurnitures = Set(ArknightsFurnitureAsset.themes.map(\.id))
+                                ArknightsFurnitureRenderer.enabledThemeIDs = enabledFurnitures
+                            }
+                            Button("只留前 12 套") {
+                                enabledFurnitures = Set(ArknightsFurnitureAsset.themes.prefix(12).map(\.id))
+                                ArknightsFurnitureRenderer.enabledThemeIDs = enabledFurnitures
+                            }
+                        }
+                        .padding(.vertical, 2)
+                        ScrollView {
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                                ForEach(ArknightsFurnitureAsset.themes) { theme in
+                                    Toggle(isOn: Binding(
+                                        get: { enabledFurnitures.contains(theme.id) },
+                                        set: { isOn in
+                                            if isOn { enabledFurnitures.insert(theme.id) }
+                                            else if enabledFurnitures.count > 1 { enabledFurnitures.remove(theme.id) }
+                                            ArknightsFurnitureRenderer.enabledThemeIDs = enabledFurnitures
+                                        }
+                                    )) {
+                                        Text(theme.name).font(.caption).lineLimit(1)
+                                    }
+                                    .toggleStyle(.checkbox)
+                                }
+                            }
+                        }
+                        .frame(height: 140)
                     }
                 }
             }

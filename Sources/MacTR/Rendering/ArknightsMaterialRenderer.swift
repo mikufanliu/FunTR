@@ -37,6 +37,7 @@ final class ArknightsMaterialRenderer {
     private var cycleCursor: Double = 0.0
     private var scrollOffsetPx: Double = 0.0
     private var lastRenderTime: Double = 0.0
+    private(set) var completedUnitCount: Int = 0
 
     static var layoutMode: LayoutMode {
         get {
@@ -129,9 +130,14 @@ final class ArknightsMaterialRenderer {
         }
 
         let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
+        let prevIdx = Int(floor(cycleCursor))
         if showcaseItems.count > 1 && speed > 0.1 {
             let cyclesPerSec = speed / 205.0
-            cycleCursor = (cycleCursor + dt * cyclesPerSec).truncatingRemainder(dividingBy: Double(showcaseItems.count))
+            let nextCursor = cycleCursor + dt * cyclesPerSec
+            if Int(floor(nextCursor)) != prevIdx {
+                completedUnitCount += 1
+            }
+            cycleCursor = nextCursor.truncatingRemainder(dividingBy: Double(showcaseItems.count))
         }
 
         let baseIdx = Int(floor(cycleCursor)) % showcaseItems.count
