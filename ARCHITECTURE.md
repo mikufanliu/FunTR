@@ -16,11 +16,16 @@
 
 ---
 
-## 2. 全部 19 套显示场景（`DisplaySet`）速查表
+## 2. 全部 19 套显示场景（`DisplaySet`）与分组/轮播速查表
 
-入口定义在 `Sources/MacTR/App/AppState.swift` 的 `enum DisplaySet`，由 `Sources/MacTR/Rendering/MonitorRenderer.swift` 统一分发渲染，并在 `Sources/MacTR/UI/SettingsView.swift` 提供专属配置项。
+入口定义在 `Sources/MacTR/App/AppState.swift` 的 `enum DisplayGroup` 与 `enum DisplaySet`，由 `Sources/MacTR/Rendering/MonitorRenderer.swift` 统一分发渲染，并在 `Sources/MacTR/UI/SettingsView.swift` 提供专属配置项。
 
-可通过菜单栏 `Settings -> Display -> 显示场景` 切换，或通过命令行 `--agent-view <commandName>` 启动：
+菜单栏与设置面板按三大主题分组折叠收纳，避免平铺 19 项过长：
+- `🖥️ 系统监控 (System Monitor)`
+- `🕹️ AI 游戏厅 (10 场景)` — 支持组内定时轮播或「每喷发 N 次自动切换下一台街机」，开机播放赛博霓虹街机 POST 自检启动动画
+- `◆ 明日方舟展馆 (8 场景)` — 支持组内定时轮播或「播完 N 个展示单元自动切换下一馆」，开机播放罗德岛 PRTS 神经连接启动动画；其中时装橱窗支持独立背景切换频率与背景池多选，唱片机/领袖/家具均支持各自的展品池多选
+
+场景切换与开机动画由 `Sources/MacTR/Rendering/BootIntroRenderer.swift` 统一绘制（支持 `--boot-intro --snapshot <path.png>` 离线快照验证）。可通过菜单栏或命令行 `--agent-view <commandName>` 启动：
 
 ### A. 系统监控与 AI 街机/机械互动舞台（11 套，实时响应 Claude/Codex 工具调用）
 
