@@ -127,6 +127,9 @@ struct MacTREntry {
 
             // Prime metrics collection (required for real data render)
             renderer.startMetrics()
+            if DisplaySet.initial() == .arknightsMusic {
+                _ = NowPlayingService.shared.fetchOnceSynchronously(timeout: 2.5)
+            }
             guard renderer.waitForFirstFrame() != nil else {
                 renderer.stopMetrics()
                 logProblem("[Snapshot] Metrics did not produce a frame within 10s")
@@ -324,6 +327,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     func applicationWillTerminate(_ notification: Notification) {
         updateTimer?.invalidate()
+        NowPlayingService.shared.stop()
         appState.stop()
     }
 

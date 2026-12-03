@@ -79,9 +79,21 @@ final class ArknightsMusicRenderer {
     nonisolated(unsafe) private static var blurredBgCache: [String: CGImage] = [:]
     private static let bgLock = NSLock()
 
-    private static func frostedCoverBackdrop(for album: ArknightsMusicAsset.AlbumItem) -> CGImage {
+    static var followSystemNowPlaying: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: "arknightsMusicFollowNowPlaying") == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: "arknightsMusicFollowNowPlaying")
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "arknightsMusicFollowNowPlaying")
+        }
+    }
+
+    private static func frostedBackdrop(key: String, image: CGImage) -> CGImage {
         bgLock.lock()
-        if let cached = blurredBgCache[album.id] {
+        if let cached = blurredBgCache[key] {
             bgLock.unlock()
             return cached
         }
@@ -95,15 +107,22 @@ final class ArknightsMusicRenderer {
         if let smallCtx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                     space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
             smallCtx.interpolationQuality = .high
-            smallCtx.draw(album.coverImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+            smallCtx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             if let tinyImg = smallCtx.makeImage() {
                 bgLock.lock()
-                blurredBgCache[album.id] = tinyImg
+                if blurredBgCache.count > 48 {
+                    blurredBgCache.removeAll()
+                }
+                blurredBgCache[key] = tinyImg
                 bgLock.unlock()
                 return tinyImg
             }
         }
-        return album.coverImage
+        return image
+    }
+
+    private static func frostedCoverBackdrop(for album: ArknightsMusicAsset.AlbumItem) -> CGImage {
+        return frostedBackdrop(key: "msr:\(album.id)", image: album.coverImage)
     }
 
     func draw(_ ctx: CGContext, time: Double, reducedMotion: Bool) {
@@ -119,6 +138,14 @@ final class ArknightsMusicRenderer {
         let filtered = ArknightsMusicAsset.albums.filter { enabledSet.contains($0.id) }
         let activeAlbums = filtered.isEmpty ? ArknightsMusicAsset.albums : filtered
         guard !activeAlbums.isEmpty else {
+            return
+        }
+
+        // Real-time system Now Playing override (QQ Music / Apple Music / Spotify / Browser)
+        if Self.followSystemNowPlaying,
+           let live = NowPlayingService.shared.currentTrack(),
+           live.hasValidTrack {
+            drawLiveNowPlayingStage(ctx, track: live, fallbackAlbums: activeAlbums, time: time, reducedMotion: reducedMotion)
             return
         }
 
@@ -176,6 +203,268 @@ final class ArknightsMusicRenderer {
                                           time: time,
                                           reducedMotion: reducedMotion)
         }
+    }
+
+    // MARK: - 0. Real-Time System Now Playing Stage (QQ Music / Apple Music / MediaRemote)
+
+    private func drawLiveNowPlayingStage(_ ctx: CGContext,
+                                         track: NowPlayingTrack,
+                                         fallbackAlbums: [ArknightsMusicAsset.AlbumItem],
+                                         time: Double,
+                                         reducedMotion: Bool) {
+        let coverImg = track.artwork ?? fallbackAlbums[0].coverImage
+        let accent = track.accentRGB
+        let r = CGFloat(accent.0)
+        let g = CGFloat(accent.1)
+        let b = CGFloat(accent.2)
+        let maxC = max(r, max(g, b))
+        let boost = maxC > 0.05 ? min(1.4, 0.94 / maxC) : 1.0
+        let vr = min(1.0, r * boost)
+        let vg = min(1.0, g * boost)
+        let vb = min(1.0, b * boost)
+        let themeBright = CGColor(red: min(1.0, vr + 0.12), green: min(1.0, vg + 0.12), blue: min(1.0, vb + 0.12), alpha: 1.0)
+
+        // 1. Full-Screen Frosted Glass Backdrop tinted by the live track's album artwork
+        let fullRect = CGRect(x: 0, y: 0, width: 1920, height: 480)
+        ctx.saveGState()
+        ctx.interpolationQuality = .high
+        let bgKey = "live:\(track.artworkHash):\(track.title)"
+        let bgImg = Self.frostedBackdrop(key: bgKey, image: coverImg)
+        drawCGImage(ctx, bgImg, in: fullRect.insetBy(dx: -80, dy: -80))
+
+        let leftVeil  = CGColor(red: r * 0.28 + 0.05, green: g * 0.28 + 0.06, blue: b * 0.28 + 0.08, alpha: 0.76)
+        let midVeil   = CGColor(red: r * 0.36 + 0.07, green: g * 0.36 + 0.08, blue: b * 0.36 + 0.10, alpha: 0.68)
+        let rightVeil = CGColor(red: r * 0.22 + 0.04, green: g * 0.22 + 0.05, blue: b * 0.22 + 0.07, alpha: 0.80)
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                 colors: [leftVeil, midVeil, rightVeil] as CFArray,
+                                 locations: [0.0, 0.45, 1.0]) {
+            ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 1920, y: 480), options: [])
+        }
+
+        let glowCenter = CGPoint(x: 270, y: 240)
+        let auraCore = CGColor(red: min(1.0, r * 1.15), green: min(1.0, g * 1.15), blue: min(1.0, b * 1.15), alpha: 0.44)
+        let auraEdge = CGColor(red: r, green: g, blue: b, alpha: 0.0)
+        if let rad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                colors: [auraCore, auraEdge] as CFArray,
+                                locations: [0.0, 1.0]) {
+            ctx.drawRadialGradient(rad, startCenter: glowCenter, startRadius: 30,
+                                   endCenter: glowCenter, endRadius: 500, options: [])
+        }
+        for ring in 1...6 {
+            let radPx = CGFloat(ring) * 145.0 + CGFloat((track.isPlaying && !reducedMotion) ? sin(time * 0.9 + Double(ring)) * 4.5 : 0.0)
+            ctx.setStrokeColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: CGFloat(0.048 - Double(ring) * 0.006)))
+            ctx.setLineWidth(1.2)
+            ctx.strokeEllipse(in: CGRect(x: glowCenter.x - radPx, y: glowCenter.y - radPx, width: radPx * 2, height: radPx * 2))
+        }
+        ctx.restoreGState()
+
+        // 2. Left Oversized Color-Matched Translucent Vinyl Disc (`center: (262, 240), r: 226`)
+        let center = CGPoint(x: 262.0, y: 240.0)
+        let outerRadius: CGFloat = 226.0
+        let spinAngle: CGFloat = (reducedMotion || !track.isPlaying) ? 0.0 : CGFloat(time * 1.40)
+
+        ctx.saveGState()
+        let shadowRect = CGRect(x: center.x - outerRadius - 8, y: center.y - outerRadius - 8,
+                                width: (outerRadius + 8) * 2, height: (outerRadius + 8) * 2)
+        ctx.setFillColor(CGColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 0.36))
+        ctx.fillEllipse(in: shadowRect.offsetBy(dx: 0, dy: 6))
+
+        let discRect = CGRect(x: center.x - outerRadius, y: center.y - outerRadius,
+                              width: outerRadius * 2, height: outerRadius * 2)
+        ctx.saveGState()
+        ctx.addPath(CGPath(ellipseIn: discRect, transform: nil))
+        ctx.clip()
+        let vinylEdge = CGColor(red: vr * 0.72 + 0.12, green: vg * 0.72 + 0.14, blue: vb * 0.72 + 0.16, alpha: 0.88)
+        let vinylMid  = CGColor(red: vr * 0.92 + 0.08, green: vg * 0.92 + 0.10, blue: vb * 0.92 + 0.12, alpha: 0.78)
+        let vinylCore = CGColor(red: vr * 0.58 + 0.05, green: vg * 0.58 + 0.06, blue: vb * 0.58 + 0.08, alpha: 0.94)
+        if let vGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                  colors: [vinylCore, vinylMid, vinylEdge] as CFArray,
+                                  locations: [0.55, 0.82, 1.0]) {
+            ctx.drawRadialGradient(vGrad, startCenter: center, startRadius: outerRadius * 0.55,
+                                   endCenter: center, endRadius: outerRadius,
+                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        ctx.saveGState()
+        ctx.translateBy(x: center.x, y: center.y)
+        ctx.rotate(by: spinAngle)
+        for fan in 0..<2 {
+            let baseA = CGFloat(fan) * .pi
+            for slice in -6...6 {
+                let a1 = baseA + CGFloat(slice) * 0.042
+                let a2 = a1 + 0.038
+                let alpha = CGFloat(max(0.0, 0.16 - abs(Double(slice)) * 0.022))
+                let path = CGMutablePath()
+                path.move(to: .zero)
+                path.addArc(center: .zero, radius: outerRadius, startAngle: a1, endAngle: a2, clockwise: false)
+                path.closeSubpath()
+                ctx.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: alpha))
+                ctx.addPath(path)
+                ctx.fillPath()
+            }
+        }
+        for idx in 0..<18 {
+            let gr = 150.0 + CGFloat(idx) * 4.1
+            let isBand = (idx % 5 == 0)
+            let gCol = isBand
+                ? CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.22)
+                : CGColor(red: vr * 0.35, green: vg * 0.35, blue: vb * 0.35, alpha: 0.28)
+            ctx.setStrokeColor(gCol)
+            ctx.setLineWidth(isBand ? 1.3 : 0.75)
+            ctx.strokeEllipse(in: CGRect(x: -gr, y: -gr, width: gr * 2, height: gr * 2))
+        }
+        ctx.restoreGState()
+        ctx.restoreGState()
+
+        ctx.setStrokeColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.42))
+        ctx.setLineWidth(2.0)
+        ctx.strokeEllipse(in: discRect)
+
+        let collarRadius: CGFloat = 148.0
+        ctx.setStrokeColor(CGColor(red: vr * 0.65, green: vg * 0.65, blue: vb * 0.65, alpha: 0.85))
+        ctx.setLineWidth(8.0)
+        ctx.strokeEllipse(in: CGRect(x: center.x - collarRadius, y: center.y - collarRadius,
+                                     width: collarRadius * 2, height: collarRadius * 2))
+
+        let artRadius: CGFloat = 143.0
+        let artRect = CGRect(x: -artRadius, y: -artRadius, width: artRadius * 2, height: artRadius * 2)
+        ctx.saveGState()
+        ctx.translateBy(x: center.x, y: center.y)
+        ctx.rotate(by: spinAngle)
+        ctx.addPath(CGPath(ellipseIn: artRect, transform: nil))
+        ctx.clip()
+        drawCGImage(ctx, coverImg, in: artRect)
+        ctx.restoreGState()
+
+        ctx.setStrokeColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.68))
+        ctx.setLineWidth(1.8)
+        ctx.strokeEllipse(in: CGRect(x: center.x - artRadius, y: center.y - artRadius,
+                                     width: artRadius * 2, height: artRadius * 2))
+        ctx.restoreGState()
+
+        // 3. Center Live Track Editorial Display (`x: 544 .. 1440`)
+        let leftX: CGFloat = 544.0
+        let maxW: CGFloat = 860.0
+
+        // Source & Live Status Pill (`QQ音乐 · PLAYING` / `PAUSED`)
+        let sourceLabel = "\(track.appName.uppercased()) · \(track.isPlaying ? "LIVE PLAYING" : "PAUSED")"
+        let badgeW = min(280.0, max(150.0, (sourceLabel as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12.0, weight: .bold)]).width + 32.0))
+        let badgeRect = CGRect(x: leftX, y: 66, width: badgeW, height: 28)
+        let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 7, cornerHeight: 7, transform: nil)
+        ctx.setFillColor(themeBright.copy(alpha: 0.22) ?? themeBright)
+        ctx.addPath(badgePath)
+        ctx.fillPath()
+        ctx.setStrokeColor(themeBright.copy(alpha: 0.85) ?? themeBright)
+        ctx.setLineWidth(1.4)
+        ctx.addPath(badgePath)
+        ctx.strokePath()
+        Draw.centeredText(ctx, sourceLabel, cx: Int(badgeRect.midX), y: Int(badgeRect.minY + 6),
+                          font: .systemFont(ofSize: 12.0, weight: .bold), color: themeBright)
+
+        // Large Track Title (`42pt heavy`)
+        let titleFont = NSFont.systemFont(ofSize: 42.0, weight: .heavy)
+        let titleStr = truncateText(track.title, maxWidth: maxW, font: titleFont)
+        Draw.text(ctx, titleStr, x: Int(leftX), y: 112, font: titleFont,
+                  color: CGColor(red: 0.99, green: 0.99, blue: 1.0, alpha: 1.0))
+
+        // Artist & Album Line (`20pt semibold`)
+        let artistLine: String
+        if !track.artist.isEmpty && !track.album.isEmpty {
+            artistLine = "\(track.artist)  ·  \(track.album)"
+        } else if !track.artist.isEmpty {
+            artistLine = track.artist
+        } else {
+            artistLine = track.album.isEmpty ? track.appName : track.album
+        }
+        let artistFont = NSFont.systemFont(ofSize: 20.0, weight: .semibold)
+        let artistStr = truncateText(artistLine, maxWidth: maxW, font: artistFont)
+        Draw.text(ctx, artistStr, x: Int(leftX), y: 174, font: artistFont,
+                  color: CGColor(red: 0.88, green: 0.91, blue: 0.96, alpha: 0.90))
+
+        // Live Progress Bar + Elapsed / Remaining Timestamps (`y: 256 .. 308`)
+        let nowEpoch = Date().timeIntervalSince1970
+        let elapsed = track.currentElapsed(at: nowEpoch)
+        let duration = max(0.0, track.duration)
+        let progress = duration > 0.5 ? max(0.0, min(1.0, elapsed / duration)) : 0.0
+
+        let barRect = CGRect(x: leftX, y: 262, width: maxW, height: 10)
+        let barBgPath = CGPath(roundedRect: barRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
+        ctx.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.16))
+        ctx.addPath(barBgPath)
+        ctx.fillPath()
+
+        let fillW = max(10.0, barRect.width * CGFloat(progress))
+        let fillRect = CGRect(x: barRect.minX, y: barRect.minY, width: fillW, height: barRect.height)
+        let fillPath = CGPath(roundedRect: fillRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
+        ctx.setFillColor(themeBright)
+        ctx.addPath(fillPath)
+        ctx.fillPath()
+
+        // Glowing scrubber thumb
+        let knobX = min(barRect.maxX, barRect.minX + fillW)
+        let knobRect = CGRect(x: knobX - 8, y: barRect.midY - 8, width: 16, height: 16)
+        ctx.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.95))
+        ctx.fillEllipse(in: knobRect)
+
+        let elapsedStr = Self.formatTime(elapsed)
+        let remainStr = duration > 0.5 ? "-\(Self.formatTime(max(0.0, duration - elapsed)))" : "--:--"
+        let totalStr = duration > 0.5 ? Self.formatTime(duration) : "--:--"
+        let rightTimeStr = "\(remainStr)  /  \(totalStr)"
+        let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 15.0, weight: .semibold)
+        let rightTimeW = (rightTimeStr as NSString).size(withAttributes: [.font: timeFont]).width
+        Draw.text(ctx, elapsedStr, x: Int(leftX), y: 284, font: timeFont,
+                  color: CGColor(red: 0.94, green: 0.96, blue: 1.0, alpha: 0.92))
+        Draw.text(ctx, rightTimeStr, x: Int(barRect.maxX - rightTimeW), y: 284, font: timeFont,
+                  color: CGColor(red: 0.85, green: 0.88, blue: 0.94, alpha: 0.78))
+
+        // Acoustic Waveform Bar (`y: 356 .. 418`)
+        let barCount = 47
+        let barW: CGFloat = 7.0
+        let barGap: CGFloat = (maxW - barW * CGFloat(barCount)) / CGFloat(barCount - 1)
+        let baseWaveY: CGFloat = 418.0
+        for bIdx in 0..<barCount {
+            let env = sin(Double(bIdx) / Double(barCount - 1) * .pi)
+            let norm: Double
+            if reducedMotion || !track.isPlaying {
+                norm = 0.22 * env
+            } else {
+                let wave1 = sin(time * 4.8 + Double(bIdx) * 0.42)
+                let wave2 = cos(time * 3.1 - Double(bIdx) * 0.29)
+                norm = max(0.10, (0.50 + 0.32 * wave1 + 0.18 * wave2) * env)
+            }
+            let h = CGFloat(6.0 + norm * 46.0)
+            let bx = leftX + CGFloat(bIdx) * (barW + barGap)
+            let bRect = CGRect(x: bx, y: baseWaveY - h, width: barW, height: h)
+            let bPath = CGPath(roundedRect: bRect, cornerWidth: 3.5, cornerHeight: 3.5, transform: nil)
+            ctx.setFillColor(bIdx % 2 == 0 ? themeBright : (themeBright.copy(alpha: 0.52) ?? themeBright))
+            ctx.addPath(bPath)
+            ctx.fillPath()
+        }
+
+        // 4. Right Giant Crisp Album Cover Showcase (`x: 1474 .. 1842, y: 56 .. 424`)
+        let coverRect = CGRect(x: 1474, y: 56, width: 368, height: 368)
+        let cornerR: CGFloat = 18.0
+        ctx.saveGState()
+        ctx.setFillColor(CGColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 0.45))
+        ctx.addPath(CGPath(roundedRect: coverRect.offsetBy(dx: 0, dy: 10), cornerWidth: cornerR, cornerHeight: cornerR, transform: nil))
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        ctx.saveGState()
+        let coverPath = CGPath(roundedRect: coverRect, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
+        ctx.addPath(coverPath)
+        ctx.clip()
+        drawCGImage(ctx, coverImg, in: coverRect)
+        ctx.restoreGState()
+
+        ctx.setStrokeColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.32))
+        ctx.setLineWidth(2.0)
+        ctx.addPath(coverPath)
+        ctx.strokePath()
+    }
+
+    private static func formatTime(_ seconds: Double) -> String {
+        let s = max(0, Int(seconds.rounded(.down)))
+        return String(format: "%d:%02d", s / 60, s % 60)
     }
 
     // MARK: - 1. QQ Music Style Frosted Glass Color-Matched Mesh Backdrop

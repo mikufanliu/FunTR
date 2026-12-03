@@ -35,6 +35,7 @@ struct SettingsView: View {
     @State private var materialScrollSpeed: Double = ArknightsMaterialRenderer.scrollSpeedPtsPerSec
     @State private var musicLayoutMode: ArknightsMusicRenderer.LayoutMode = ArknightsMusicRenderer.layoutMode
     @State private var musicScrollSpeed: Double = ArknightsMusicRenderer.scrollSpeedPtsPerSec
+    @State private var musicFollowNowPlaying: Bool = ArknightsMusicRenderer.followSystemNowPlaying
     @State private var enabledAlbums: Set<String> = ArknightsMusicRenderer.enabledAlbumIDs
     @State private var enemyLayoutMode: ArknightsEnemyRenderer.LayoutMode = ArknightsEnemyRenderer.layoutMode
     @State private var enemyScrollSpeed: Double = ArknightsEnemyRenderer.scrollSpeedPtsPerSec
@@ -529,7 +530,11 @@ struct SettingsView: View {
             }
 
             if state.currentSet == .arknightsMusic {
-                Section("塞壬唱片 MSR 黑胶音响台设置 (48张官方专辑封面 + 纯视觉黑胶唱机)") {
+                Section("塞壬唱片 MSR 黑胶音响台设置 (支持实时同步 QQ 音乐 / 系统正在播放)") {
+                    Toggle("优先显示系统正在播放（QQ 音乐 / Apple Music 等）", isOn: $musicFollowNowPlaying)
+                        .onChange(of: musicFollowNowPlaying) { _, newVal in
+                            ArknightsMusicRenderer.followSystemNowPlaying = newVal
+                        }
                     Picker("音响台版式", selection: $musicLayoutMode) {
                         ForEach(ArknightsMusicRenderer.LayoutMode.allCases) { lm in
                             Text(lm.rawValue).tag(lm)

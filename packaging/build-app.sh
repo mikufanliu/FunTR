@@ -52,8 +52,16 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Framewor
 
 cp "$BIN" "$APP/Contents/MacOS/FunTR"
 cp packaging/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp packaging/now-playing.pl "$APP/Contents/Resources/now-playing.pl"
+chmod 755 "$APP/Contents/Resources/now-playing.pl"
 cp Sources/MacTR/Resources/Info.plist "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+
+echo "==> building MediaRemote Now Playing adapter"
+clang -fobjc-arc -dynamiclib -O2 -framework Foundation \
+    -install_name "@rpath/libFunTRNowPlaying.dylib" \
+    -o "$APP/Contents/Frameworks/libFunTRNowPlaying.dylib" \
+    Sources/NowPlayingAdapter/FunTRNowPlayingAdapter.m
 
 # Keep the bundle version in lockstep with the release tag when CI passes one in.
 if [[ -n "${MACTR_VERSION:-}" ]]; then
