@@ -166,12 +166,13 @@ final class ArknightsMusicRenderer {
             easedFrac = u * u * (3.0 - 2.0 * u)
         }
 
-        // Real-time system Now Playing fusion:
-        // Left turntable + center live track/progress/waveform + right MSR album cover ribbon!
+        // Real-time system Now Playing fusion (only while actively playing;
+        // when paused or idle, gracefully fall back to the scrolling MSR album turntable!)
         if Self.followSystemNowPlaying,
            Self.layoutMode == .turntableStage,
            let live = NowPlayingService.shared.currentTrack(),
-           live.hasValidTrack {
+           live.hasValidTrack,
+           live.isPlaying {
             drawLiveNowPlayingStage(ctx,
                                     track: live,
                                     albums: activeAlbums,
