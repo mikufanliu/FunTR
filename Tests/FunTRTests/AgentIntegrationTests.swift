@@ -115,36 +115,17 @@ final class AgentIntegrationTests: XCTestCase {
         }
     }
 
-    func testNewJetAndRigidConnectionsFollowSharedPose() {
-        let a = CGPoint(x: 1130, y: 326), b = CGPoint(x: 1420, y: 378)
-        for (from, to) in AgentStageRenderer.beltTangents(a, b, 28, 32) {
-            let dx = to.x-from.x, dy = to.y-from.y
-            XCTAssertEqual((from.x-a.x)*dx+(from.y-a.y)*dy, 0, accuracy: 0.00001)
-            XCTAssertEqual((to.x-b.x)*dx+(to.y-b.y)*dy, 0, accuracy: 0.00001)
-        }
-        for frame in 0...120 {
-            let lock = Double(frame)/120, lift = lock*14
-            let rod = AgentStageRenderer.lockRod(lift: lift, lock: lock)
-            XCTAssertEqual(hypot(rod.1.x-rod.0.x, rod.1.y-rod.0.y), 94, accuracy: 0.00001)
-            let nozzle = AgentStageRenderer.nozzlePosition(shake: lock*0.8, recoil: lock*4)
-            let jet = AgentStageRenderer.jetFilament(index: 9, age: 0.1, nozzle: nozzle)!
-            XCTAssertEqual(jet.start, nozzle)
-            XCTAssertTrue((0...1920).contains(jet.end.x) && (0...480).contains(jet.end.y))
-        }
-        XCTAssertNil(AgentStageRenderer.jetFilament(index: 0, age: 3))
-    }
-
     func testPersistedDisplayMigrationAndCLISelection() {
         XCTAssertEqual(DisplaySet.allCases, [
-            .systemMonitor, .wastelandReels, .comicSlots, .arcadeRoulette,
+            .systemMonitor, .arcadeRoulette,
             .fighterArena, .cyberBartender, .coinPusher, .oceanFishing,
-            .clawCrane, .rhythmTaiko, .gachaCapsule, .arknightsModules,
+            .clawCrane, .gachaCapsule, .arknightsModules,
             .arknightsMedals, .arknightsRelics, .arknightsSkins,
             .arknightsMaterials, .arknightsMusic, .arknightsEnemies, .arknightsFurnitures
         ])
-        for name in ["Agent Engine · 机械工作台", "旧压力核心", "机械大转盘"] {
-            XCTAssertEqual(DisplaySet.restored(name), .wastelandReels)
-            XCTAssertEqual(DisplaySet.initial(arguments: ["FunTR"], stored: name), .wastelandReels)
+        for name in ["Agent Engine · 机械工作台", "旧压力核心", "机械大转盘", "废土滚筒", "美漫老虎机", "音游太鼓机"] {
+            XCTAssertEqual(DisplaySet.restored(name), .arcadeRoulette)
+            XCTAssertEqual(DisplaySet.initial(arguments: ["FunTR"], stored: name), .arcadeRoulette)
         }
         XCTAssertEqual(DisplaySet.restored("System Monitor"), .systemMonitor)
         XCTAssertEqual(DisplaySet.restored("unknown"), .systemMonitor)
@@ -152,10 +133,10 @@ final class AgentIntegrationTests: XCTestCase {
             XCTAssertEqual(DisplaySet.restored(set.rawValue), set)
             XCTAssertEqual(DisplaySet.initial(arguments: ["FunTR", "--agent-view", set.commandName], stored: "System Monitor"), set)
         }
-        XCTAssertEqual(DisplaySet.commandSelection(["FunTR", "--agent-stage"]), .wastelandReels)
-        XCTAssertEqual(DisplaySet.commandSelection(["FunTR", "--agent-demo"]), .wastelandReels)
+        XCTAssertEqual(DisplaySet.commandSelection(["FunTR", "--agent-stage"]), .arcadeRoulette)
+        XCTAssertEqual(DisplaySet.commandSelection(["FunTR", "--agent-demo"]), .arcadeRoulette)
         XCTAssertNil(DisplaySet.commandSelection(["FunTR", "--agent-view", "bad"]))
-        for value in ["pressure", "wheel"] {
+        for value in ["pressure", "wheel", "reels", "slots", "rhythm"] {
             XCTAssertNil(DisplaySet.commandSelection(["FunTR", "--agent-view", value, "--agent-stage"]))
         }
         XCTAssertNil(DisplaySet.commandSelection(["FunTR", "--agent-demo", "--agent-view"]))

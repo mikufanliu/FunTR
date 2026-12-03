@@ -16,11 +16,9 @@
 //      Rare Ruby, Rainbow SSR Gold) in circular vortex physics around the auger, each rendering the real mini portrait
 //      of one of the 9 `CrewPassAsset.cards` heroines (`CrewPassAsset.card(at: orb.heroineIndex).image`) under a glossy
 //      glass dome highlight! Below (`y: 385..468`): Heavy riveted brass `出货口 · CAPSULE EXIT` hatch + `20/20 PITY` meter.
-//   5. Right Panel (`x: 1410..1902, y: 14..468`) — Giant Rotating Brass Hand-Wheel Crank & Live AI Agent Telemetry:
-//      Massive 6-Spoke Brass Rotary Hand-Wheel (`cx: 1655, cy: 255, outerR: 155`) that physically rotates (`wheelAngle`)
-//      with electric lightning arcs and steam puffs every time an AI tool call dispenses a capsule, plus live Claude /
-//      Codex / Gemini session status, today's total Gacha pulls (`TOTAL PULLS`), current tool trigger, and
-//      `🎊 10-PULL SSR RAINBOW JACKPOT · 十连全员出货!` during `state.phase == .erupting` (`20/20`)!
+//   5. Right Panel (`x: 1404..1912, y: 8..472`) — Heavy Brass SSR Telemetry & Drop Vault Console (`GachaCapsuleAsset.rightVaultCabinet`):
+//      Replaces the rotary wheel with a cel-shaded brass/neon armored vault bay displaying live Claude/Codex/Gemini
+//      telemetry cards, recent SSR drop history badges, active tool trigger & vertical plasma pressure column.
 //
 // @author liuyuxiang
 
@@ -88,6 +86,7 @@ final class GachaCapsuleRenderer {
     private var rollingCapsules: [RollingCapsule] = []
     private var steamPuffs: [SteamPuff] = []
     private var pullCounts: [Int] = [3, 2, 3, 2, 2, 2, 1, 2, 2]
+    private var recentDrops: [Int] = [0, 1, 2, 6]
     private var lastPulledTime: [Double] = Array(repeating: -20.0, count: 9)
     private var revealedHeroineIdx: Int = 0
     private var revealedRarity: OrbRarity = .ssrRainbowGold
@@ -245,18 +244,19 @@ final class GachaCapsuleRenderer {
         // 1. Left Panel (`x: 18..438, y: 12..468`) — 9-Heroine SSR Collection Matrix (Real 3×3 `CrewPassAsset.cards` Wall)
         drawLeftCollectionMatrixWall(ctx, state: state, time: t, release: release, reducedMotion: reducedMotion)
 
-        // 2. Center Colossal Spherical Glass Gacha Dome (`cx: 1125, cy: 215, radius: 182`) & Exit Hatch (`y: 385..468`)
-        drawCenterColossalGlassGachaDome(ctx, state: state, time: t, working: working,
-                                         pressure: pressure, release: release, reducedMotion: reducedMotion)
-
-        // 3. Left-Center Spiral Roller-Coaster Chute & Mid-Air SSR Capsule Pop-Open Reveal (`x: 452..825, y: 20..465`)
+        // 2. Left-Center Spiral Roller-Coaster Chute & Mid-Air SSR Capsule Pop-Open Reveal (`x: 452..825, y: 20..465`)
+        //    (Drawn BEFORE the center dome's lower dispenser panel so the feed pipe naturally enters behind the exit hatch!)
         drawSpiralChuteAndMidAirReveal(ctx, state: state, time: t, working: working,
                                        pressure: pressure, release: release, reducedMotion: reducedMotion)
 
-        // 4. Right Panel (`x: 1410..1902, y: 14..468`) — Giant Rotating Brass Hand-Wheel Crank & Live AI Agent Telemetry
-        drawRightRotaryWheelAndTelemetry(ctx, state: state, motion: motion, agents: agents,
-                                         time: t, working: working, pressure: pressure,
-                                         release: release, reducedMotion: reducedMotion)
+        // 3. Center Colossal Spherical Glass Gacha Dome (`cx: 1125, cy: 215, radius: 182`) & Exit Hatch (`y: 385..468`)
+        drawCenterColossalGlassGachaDome(ctx, state: state, time: t, working: working,
+                                         pressure: pressure, release: release, reducedMotion: reducedMotion)
+
+        // 4. Right Panel (`x: 1404..1912, y: 8..472`) — Heavy Brass SSR Telemetry & Drop Vault Console
+        drawRightVaultConsoleAndTelemetry(ctx, state: state, motion: motion, agents: agents,
+                                          time: t, working: working, pressure: pressure,
+                                          release: release, reducedMotion: reducedMotion)
 
         // 5. Full-Screen 10-Pull SSR Rainbow Jackpot Eruption Overlay during `state.phase == .erupting` (`20/20`)
         if release {
@@ -266,8 +266,8 @@ final class GachaCapsuleRenderer {
         ctx.restoreGState()
 
         if demo {
-            comicBadge(ctx, CGRect(x: 1716, y: 448, width: 186, height: 22),
-                       text: "DEMO · 巨型扭蛋演出", fillCol: inkBlack, borderCol: popYellow, textCol: popYellow, size: 10.5)
+            comicBadge(ctx, CGRect(x: 1732, y: 446, width: 174, height: 22),
+                       text: "DEMO · 赛博扭蛋演出", fillCol: inkBlack, borderCol: popYellow, textCol: popYellow, size: 10.0)
         }
     }
 
@@ -368,6 +368,10 @@ final class GachaCapsuleRenderer {
                     pullCounts[cap.heroineIndex] += 1
                     lastPulledTime[cap.heroineIndex] = time
                     totalPullsCounter += 1
+                    recentDrops.insert(cap.heroineIndex, at: 0)
+                    if recentDrops.count > 4 {
+                        recentDrops.removeLast(recentDrops.count - 4)
+                    }
                 }
             }
 
@@ -1070,23 +1074,25 @@ final class GachaCapsuleRenderer {
         stroke(ctx, hatchRect, radius: 8, color: brassGold, width: 2.6)
 
         // Animated mechanical shutter door that slides up when dispensing a capsule
-        let shutterH = max(10.0, CGFloat(1.0 - exitHatchOpenAmount * 0.72) * 32.0)
+        let shutterH = max(18.0, CGFloat(1.0 - exitHatchOpenAmount * 0.48) * 30.0)
         let shutterRect = CGRect(x: hatchRect.minX + 6, y: hatchRect.minY + 6, width: hatchRect.width - 12, height: shutterH)
         gradient(ctx, shutterRect, colors: [brassRim, brassGold, brassDark])
         stroke(ctx, shutterRect, radius: 4, color: inkBlack, width: 2.0)
 
-        // Glowing exit chute glow underneath the shutter
+        // Glowing exit chute glow underneath the shutter (kept dark enough for crisp text legibility)
         let chuteGlowCol = release ? popYellow : popCyan
-        fill(ctx, CGRect(x: hatchRect.minX + 10, y: shutterRect.maxY + 2,
-                         width: hatchRect.width - 20, height: max(4, hatchRect.maxY - shutterRect.maxY - 8)),
-             radius: 4, color: chuteGlowCol.copy(alpha: CGFloat(0.35 + exitHatchOpenAmount * 0.55))!)
+        let glowRect = CGRect(x: hatchRect.minX + 8, y: shutterRect.maxY + 2,
+                              width: hatchRect.width - 16, height: max(18, hatchRect.maxY - shutterRect.maxY - 6))
+        fill(ctx, glowRect, radius: 4, color: inkBlack.copy(alpha: 0.92)!)
+        fill(ctx, glowRect, radius: 4, color: chuteGlowCol.copy(alpha: CGFloat(0.18 + exitHatchOpenAmount * 0.16))!)
+        stroke(ctx, glowRect, radius: 4, color: chuteGlowCol.copy(alpha: 0.78)!, width: 1.2)
 
-        Draw.centeredText(ctx, "出货口 · CAPSULE EXIT", cx: Int(hatchRect.midX), y: Int(hatchRect.minY + 9),
+        Draw.centeredText(ctx, "出货口 · CAPSULE EXIT", cx: Int(hatchRect.midX), y: Int(shutterRect.midY - 6),
                           font: .monospacedSystemFont(ofSize: 10.5, weight: .heavy), color: inkBlack)
         let hatchStateStr = (exitHatchOpenAmount > 0.25 || release) ? "▶ 扭蛋滑出中 · DISPENSING!" : "● 舱门待命 · READY"
-        Draw.centeredText(ctx, hatchStateStr, cx: Int(hatchRect.midX), y: Int(hatchRect.maxY - 19),
-                          font: .monospacedSystemFont(ofSize: 10.0, weight: .bold),
-                          color: release ? popYellow : popCyan)
+        Draw.centeredText(ctx, hatchStateStr, cx: Int(hatchRect.midX), y: Int(glowRect.midY - 6),
+                          font: .monospacedSystemFont(ofSize: 10.0, weight: .heavy),
+                          color: release ? popYellow : comicWhite)
 
         // Right: `20/20 PITY / OVERDRIVE`Segmented Energy Meter (`x: 1060..1382, y: 396..458`)
         let meterBox = CGRect(x: 1060, y: 396, width: 322, height: 62)
@@ -1129,157 +1135,155 @@ final class GachaCapsuleRenderer {
         }
     }
 
-    // MARK: - 5. Right Panel (`x: 1410..1902, y: 14..468`) — Giant Rotating Brass Hand-Wheel Crank & Live AI Agent Telemetry
+    // MARK: - 5. Right Panel (`x: 1404..1912, y: 8..472`) — Heavy Brass SSR Telemetry & Drop Vault Console
 
-    private func drawRightRotaryWheelAndTelemetry(_ ctx: CGContext, state: AgentStageState,
-                                                  motion: AgentStageMotion, agents: [AgentEntry],
-                                                  time: Double, working: Bool, pressure: Double,
-                                                  release: Bool, reducedMotion: Bool) {
-        let panelRect = CGRect(x: 1410, y: 12, width: 492, height: 456)
-        drawOrnateBrassPanelFrame(ctx, rect: panelRect, accentCol: release ? popYellow : brassGold)
+    private func drawRightVaultConsoleAndTelemetry(_ ctx: CGContext, state: AgentStageState,
+                                                   motion: AgentStageMotion, agents: [AgentEntry],
+                                                   time: Double, working: Bool, pressure: Double,
+                                                   release: Bool, reducedMotion: Bool) {
+        let cabRect = CGRect(x: 1404, y: 8, width: 508, height: 464)
 
-        // 1. Top-Right Status Plaques: Active Claude / Codex / Gemini Session Status, `TOTAL PULLS`, & Current Tool Trigger
-        comicBadge(ctx, CGRect(x: panelRect.minX + 12, y: panelRect.minY + 10, width: 294, height: 28),
-                   text: "⚙️ STEAM-BRASS CRANK · 巨型手轮摇柄",
-                   fillCol: inkBlack,
-                   borderCol: brassRim,
-                   textCol: popYellow,
-                   size: 11.5)
+        // SANDWICH LAYER 1: Live content inside the two transparent cutouts of `GachaCapsuleAsset.rightVaultCabinet`
+        //   - Main armored bay: local x=52..357, y=82..310 -> screen (1456..1761, 90..318)
+        //   - Side plasma column: local x=418..457, y=150..269 -> screen (1822..1861, 158..277)
+        let mainBay = CGRect(x: cabRect.minX + 48, y: cabRect.minY + 78, width: 314, height: 236)
+        let sideBay = CGRect(x: cabRect.minX + 414, y: cabRect.minY + 146, width: 48, height: 128)
 
-        comicBadge(ctx, CGRect(x: panelRect.minX + 312, y: panelRect.minY + 10, width: 168, height: 28),
-                   text: "TOTAL PULLS: \(String(format: "%04d", totalPullsCounter))",
-                   fillCol: release ? popYellow : inkBlack,
-                   borderCol: popCyan,
-                   textCol: release ? inkBlack : popCyan,
-                   size: 11.5)
+        // 1A. Main Bay Backing (Deep cyber-vault screen + subtle scanlines)
+        ctx.saveGState()
+        ctx.clip(to: mainBay)
+        gradient(ctx, mainBay, colors: [
+            CGColor(red: 0.06, green: 0.04, blue: 0.14, alpha: 1),
+            CGColor(red: 0.03, green: 0.02, blue: 0.08, alpha: 1),
+            CGColor(red: 0.08, green: 0.04, blue: 0.16, alpha: 1)
+        ])
+        for sy in stride(from: Int(mainBay.minY), to: Int(mainBay.maxY), by: 6) {
+            line(ctx, mainBay.minX, CGFloat(sy), mainBay.maxX, CGFloat(sy), popCyan.copy(alpha: 0.045)!, 1.0)
+        }
 
-        // Live Claude / Codex / Gemini Tri-Agent Status Pills (`y: 44..74`)
+        // Top row inside Main Bay: Claude / Codex / Gemini Live Status Pills (`y: 116..142`)
+        // Kept cleanly below the vault cabinet's upper metallic bevel tabs so no letters are occluded.
         let kinds: [(AgentKind, String)] = [
             (.claude, "CLAUDE"),
             (.codex, "CODEX"),
             (.gemini, "GEMINI")
         ]
-        let pillW: CGFloat = (panelRect.width - 36) / 3.0
+        let pillGap: CGFloat = 6.0
+        let pillW: CGFloat = (mainBay.width - 20.0 - pillGap * 2.0) / 3.0
         for (idx, (kind, label)) in kinds.enumerated() {
             let matching = agents.filter { $0.kind == kind }
             let isKindWorking = matching.contains { $0.isWorking }
-            let statusStr = isKindWorking ? "WORKING" : (matching.isEmpty ? "STANDBY" : "READY(\(matching.count))")
+            let statusStr = isKindWorking ? "RUN" : (matching.isEmpty ? "IDLE" : "RDY(\(matching.count))")
             let col = agentColor(kind)
-            let px = panelRect.minX + 12 + CGFloat(idx) * (pillW + 6)
-            let pillRect = CGRect(x: px, y: panelRect.minY + 44, width: pillW, height: 26)
-            comicBadge(ctx, pillRect,
-                       text: "\(label): \(statusStr)",
-                       fillCol: isKindWorking ? col : inkBlack,
-                       borderCol: col,
-                       textCol: isKindWorking ? inkBlack : col,
-                       size: 10.0)
+            let px = mainBay.minX + 10.0 + CGFloat(idx) * (pillW + pillGap)
+            let pillRect = CGRect(x: px, y: mainBay.minY + 30, width: pillW, height: 26)
+            fill(ctx, pillRect, radius: 5, color: isKindWorking ? col.copy(alpha: 0.24)! : gunmetalLo)
+            stroke(ctx, pillRect, radius: 5, color: col.copy(alpha: isKindWorking ? 1.0 : 0.65)!, width: isKindWorking ? 2.0 : 1.3)
+            Draw.centeredText(ctx, label, cx: Int(pillRect.midX), y: Int(pillRect.minY + 2),
+                              font: .monospacedSystemFont(ofSize: 8.5, weight: .heavy), color: comicWhite)
+            Draw.centeredText(ctx, statusStr, cx: Int(pillRect.midX), y: Int(pillRect.minY + 13),
+                              font: .monospacedSystemFont(ofSize: 9.0, weight: .heavy), color: isKindWorking ? popYellow : col)
         }
 
-        // Current Tool Trigger Banner (`READ SPIN` / `EDIT DISPENSE` / `RUN 10-PULL!`)
+        // Middle row inside Main Bay: Current Tool Trigger Readout (`y: 147..169`)
         let triggerText = triggerDescriptor(for: state.lastToolCategory, release: release)
-        let toolBannerText = release
-            ? "⚡ TRIGGER: [RUN 10-PULL!] · 满压十连全员彩虹出货!!"
-            : "⚡ TRIGGER: [\(triggerText)]  ·  Tool: \(state.lastToolName.prefix(18))"
-        comicBadge(ctx, CGRect(x: panelRect.minX + 12, y: panelRect.minY + 75, width: panelRect.width - 24, height: 26),
-                   text: toolBannerText,
-                   fillCol: inkBlack,
-                   borderCol: release ? popYellow : popPink,
-                   textCol: release ? popYellow : comicWhite,
-                   size: 11.0)
+        let triggerRect = CGRect(x: mainBay.minX + 10, y: mainBay.minY + 61, width: mainBay.width - 20, height: 22)
+        fill(ctx, triggerRect, radius: 5, color: inkBlack.copy(alpha: 0.86)!)
+        stroke(ctx, triggerRect, radius: 5, color: release ? popYellow : popPink, width: 1.5)
+        let triggerStr = release
+            ? "⚡ MAX OVERDRIVE · 十连彩虹出货!!"
+            : "⚡ \(triggerText) · \(state.lastToolName.prefix(12))"
+        Draw.centeredText(ctx, triggerStr, cx: Int(triggerRect.midX), y: Int(triggerRect.minY + 4),
+                          font: .monospacedSystemFont(ofSize: 10.0, weight: .bold),
+                          color: release ? popYellow : comicWhite)
 
-        // 2. Massive 6-Spoke Steampunk Brass Rotary Hand-Wheel (`cx: 1655, cy: 268, outerR: 142`)
-        //    (Positioned cleanly at `(1655, 268)` with `outerR: 142` so top telemetry and bottom status never overlap!)
-        let wheelCenter = CGPoint(x: 1655, y: 268)
-        let outerR: CGFloat = 142.0
-        drawSteampunkRotaryHandWheel(ctx, center: wheelCenter, outerR: outerR,
-                                     angle: crankAngle, time: time,
-                                     working: working, release: release, reducedMotion: reducedMotion)
+        // Lower section inside Main Bay: Recent 4 SSR Drops Showcase Strip (`y: 174..294`)
+        Draw.text(ctx, "★ RECENT SSR DROPS · 近期出货记录", x: Int(mainBay.minX + 12), y: Int(mainBay.minY + 87),
+                  font: .monospacedSystemFont(ofSize: 9.5, weight: .heavy), color: popYellow)
 
-        // 3. Bottom-Right Mechanical Torque & RPM Readout Plaque
+        let slotGap: CGFloat = 6.0
+        let slotW: CGFloat = (mainBay.width - 20.0 - slotGap * 3.0) / 4.0
+        let slotH: CGFloat = 104.0
+        let slotY: CGFloat = mainBay.minY + 102.0
+        for sIdx in 0..<4 {
+            let hIdx = sIdx < recentDrops.count ? recentDrops[sIdx] : sIdx
+            let card = CrewPassAsset.card(at: hIdx)
+            let bCol = heroineBrandColor(hIdx)
+            let sx = mainBay.minX + 10.0 + CGFloat(sIdx) * (slotW + slotGap)
+            let sr = CGRect(x: sx, y: slotY, width: slotW, height: slotH)
+
+            fill(ctx, sr, radius: 6, color: gunmetalLo)
+            let artRect = CGRect(x: sr.minX + 3, y: sr.minY + 3, width: sr.width - 6, height: sr.height - 24)
+            ctx.saveGState()
+            ctx.addPath(CGPath(roundedRect: artRect, cornerWidth: 4, cornerHeight: 4, transform: nil))
+            ctx.clip()
+            drawCGImage(ctx, card.image, in: artRect)
+            ctx.restoreGState()
+
+            if sIdx == 0 {
+                let latestBadge = CGRect(x: artRect.minX + 2, y: artRect.minY + 2, width: 32, height: 13)
+                fill(ctx, latestBadge, radius: 3, color: popYellow)
+                Draw.centeredText(ctx, "NEW", cx: Int(latestBadge.midX), y: Int(latestBadge.minY + 1),
+                                  font: .monospacedSystemFont(ofSize: 8.0, weight: .heavy), color: inkBlack)
+            }
+
+            let tagRect = CGRect(x: sr.minX + 2, y: sr.maxY - 19, width: sr.width - 4, height: 16)
+            fill(ctx, tagRect, radius: 3, color: sIdx == 0 ? bCol.copy(alpha: 0.90)! : inkBlack.copy(alpha: 0.90)!)
+            Draw.centeredText(ctx, card.code, cx: Int(tagRect.midX), y: Int(tagRect.minY + 2),
+                              font: .monospacedSystemFont(ofSize: 9.0, weight: .heavy),
+                              color: sIdx == 0 ? comicWhite : popYellow)
+
+            stroke(ctx, sr, radius: 6, color: sIdx == 0 ? popYellow : bCol.copy(alpha: 0.78)!, width: sIdx == 0 ? 2.2 : 1.4)
+        }
+        ctx.restoreGState()
+
+        // 1B. Side Vertical Plasma Charge Column (`sideBay`) — Live 10-segment Energy & Burst Gauge
+        ctx.saveGState()
+        ctx.clip(to: sideBay)
+        fill(ctx, sideBay, radius: 0, color: CGColor(red: 0.03, green: 0.02, blue: 0.08, alpha: 1))
+        let bars = 10
+        let filledBars = release ? bars : max(1, Int(round(pressure * Double(bars))))
+        let barGap: CGFloat = 3.0
+        let barH: CGFloat = (sideBay.height - 16.0 - barGap * CGFloat(bars - 1)) / CGFloat(bars)
+        for bi in 0..<bars {
+            let by = sideBay.maxY - 8.0 - CGFloat(bi + 1) * barH - CGFloat(bi) * barGap
+            let br = CGRect(x: sideBay.minX + 6, y: by, width: sideBay.width - 12, height: barH)
+            if bi < filledBars {
+                let col: CGColor
+                if release {
+                    col = (bi + Int(time * 12)) % 2 == 0 ? popYellow : popPink
+                } else if bi >= 7 {
+                    col = popPink
+                } else if bi >= 4 {
+                    col = popCyan
+                } else {
+                    col = popGreen
+                }
+                fill(ctx, br, radius: 2.5, color: col)
+                stroke(ctx, br, radius: 2.5, color: comicWhite.copy(alpha: 0.65)!, width: 0.8)
+            } else {
+                fill(ctx, br, radius: 2.5, color: gunmetalHi.copy(alpha: 0.55)!)
+            }
+        }
+        ctx.restoreGState()
+
+        // SANDWICH LAYER 2: Hand-painted Heavy Brass & Neon Vault Cabinet (`GachaCapsuleAsset.rightVaultCabinet`) ON TOP!
+        drawCGImage(ctx, GachaCapsuleAsset.rightVaultCabinet, in: cabRect)
+
+        // SANDWICH LAYER 3: Clean Header Title inside the top magenta marquee & Footer Metrics Bar
+        Draw.centeredText(ctx, "SSR ARCHIVE VAULT · 抽卡档案舱  [\(String(format: "%04d", totalPullsCounter))]",
+                          cx: Int(cabRect.minX + 206), y: Int(cabRect.minY + 26),
+                          font: .monospacedSystemFont(ofSize: 10.5, weight: .heavy), color: comicWhite)
+
+        // Compact Footer Telemetry Plaque (kept left of DEMO badge so they never collide)
         let rpmVal = motion.turbineRPM
-        let footerStr = "CRANK TORQUE: \(Int(pressure * 100))%  ·  AUGER: \(rpmVal) RPM  ·  JACKPOTS: \(state.eruptions)"
-        comicBadge(ctx, CGRect(x: panelRect.minX + 12, y: panelRect.maxY - 34, width: panelRect.width - 24, height: 24),
+        let footerStr = "AUGER \(rpmVal) RPM · JACKPOTS \(state.eruptions)"
+        comicBadge(ctx, CGRect(x: cabRect.minX + 18, y: cabRect.maxY - 30, width: 292, height: 22),
                    text: footerStr,
                    fillCol: inkBlack,
                    borderCol: popCyan,
                    textCol: comicWhite,
-                   size: 10.5)
-    }
-
-    private func drawSteampunkRotaryHandWheel(_ ctx: CGContext, center: CGPoint, outerR: CGFloat,
-                                              angle: Double, time: Double,
-                                              working: Bool, release: Bool, reducedMotion: Bool) {
-        // 1. Recessed Dark Mechanical Gearbox Well behind the Hand-Wheel
-        circle(ctx, CGPoint(x: center.x + 4, y: center.y + 5), outerR + 10, inkBlack)
-        circle(ctx, center, outerR + 6, gunmetalLo)
-        ring(ctx, center, outerR + 6, brassDark, 4.0)
-
-        // 2. Steam Puffs & Electric Lightning Arcs around the Hand-Wheel when dispensing!
-        for puff in steamPuffs {
-            let age = time - puff.spawnTime
-            let u = max(0.0, min(1.0, age / puff.duration))
-            let alpha = CGFloat((1.0 - u) * 0.68)
-            let r = puff.baseRadius * CGFloat(1.0 + u * 1.9)
-            circle(ctx, CGPoint(x: puff.x, y: puff.y), r + 2, inkBlack.copy(alpha: alpha * 0.6)!)
-            circle(ctx, CGPoint(x: puff.x, y: puff.y), r, puff.tintColor.copy(alpha: alpha)!)
-        }
-
-        if !reducedMotion && (working || release || crankAngularBoost > 0.5) {
-            drawWheelLightningArcs(ctx, center: center, radius: outerR - 8, time: time, release: release)
-        }
-
-        // 3. Rotate the Cel-Shaded 24K Gold-Brass 6-Spoke Ship-Wheel Sprite (`GachaCapsuleAsset.brassRotaryWheelSprite`) smoothly by `angle`!
-        let spriteSize: CGFloat = outerR * 2.28
-        ctx.saveGState()
-        ctx.translateBy(x: center.x, y: center.y)
-        ctx.rotate(by: angle)
-        drawCGImage(ctx, GachaCapsuleAsset.brassRotaryWheelSprite,
-                    in: CGRect(x: -spriteSize * 0.5, y: -spriteSize * 0.5, width: spriteSize, height: spriteSize))
-        ctx.restoreGState()
-
-        // 4. Center Brass & Plasma Hub Cap Readout (`PULL` / `MAX!`)
-        circle(ctx, CGPoint(x: center.x + 1.5, y: center.y + 2.0), 27.0, inkBlack)
-        circle(ctx, center, 25.0, brassDark)
-        ring(ctx, center, 25.0, inkBlack, 2.6)
-        ring(ctx, center, 22.0, release ? popYellow : popCyan, 2.2)
-        circle(ctx, center, 19.5, inkBlack)
-
-        let centerText = release ? "MAX!" : "PULL"
-        Draw.centeredText(ctx, centerText, cx: Int(center.x), y: Int(center.y - 7),
-                          font: .monospacedSystemFont(ofSize: 11.5, weight: .heavy),
-                          color: release ? popYellow : popCyan)
-    }
-
-    private func drawWheelLightningArcs(_ ctx: CGContext, center: CGPoint, radius: CGFloat,
-                                        time: Double, release: Bool) {
-        let arcCount = release ? 6 : 3
-        for aIdx in 0..<arcCount {
-            let baseAngle = time * 5.5 + Double(aIdx) * (.pi * 2.0 / Double(arcCount))
-            let path = CGMutablePath()
-            let segments = 7
-            for s in 0...segments {
-                let frac = Double(s) / Double(segments)
-                let a = baseAngle + frac * 0.85
-                let jitter = (s == 0 || s == segments) ? 0.0 : CGFloat(sin(time * 43.0 + Double(s * 17 + aIdx * 7))) * 14.0
-                let r = radius + jitter
-                let pt = CGPoint(x: center.x + CGFloat(cos(a)) * r, y: center.y + CGFloat(sin(a)) * r)
-                if s == 0 {
-                    path.move(to: pt)
-                } else {
-                    path.addLine(to: pt)
-                }
-            }
-            let arcCol = (aIdx % 2 == 0) ? popCyan : popYellow
-            ctx.setStrokeColor(inkBlack)
-            ctx.setLineWidth(5.0)
-            ctx.addPath(path)
-            ctx.strokePath()
-
-            ctx.setStrokeColor(arcCol)
-            ctx.setLineWidth(2.6)
-            ctx.addPath(path)
-            ctx.strokePath()
-        }
+                   size: 10.0)
     }
 
     // MARK: - 6. Full-Screen 10-Pull SSR Rainbow Jackpot Eruption (`state.phase == .erupting`)
