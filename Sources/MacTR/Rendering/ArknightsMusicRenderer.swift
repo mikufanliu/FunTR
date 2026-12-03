@@ -91,7 +91,7 @@ final class ArknightsMusicRenderer {
         }
     }
 
-    private static func frostedBackdrop(key: String, image: CGImage) -> CGImage {
+    static func frostedBackdrop(key: String, image: CGImage) -> CGImage {
         bgLock.lock()
         if let cached = blurredBgCache[key] {
             bgLock.unlock()
@@ -141,14 +141,6 @@ final class ArknightsMusicRenderer {
             return
         }
 
-        // Real-time system Now Playing override (QQ Music / Apple Music / Spotify / Browser)
-        if Self.followSystemNowPlaying,
-           let live = NowPlayingService.shared.currentTrack(),
-           live.hasValidTrack {
-            drawLiveNowPlayingStage(ctx, track: live, fallbackAlbums: activeAlbums, time: time, reducedMotion: reducedMotion)
-            return
-        }
-
         let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
         let prevIdx = Int(floor(cycleCursor))
         if activeAlbums.count > 1 && speed > 0.1 {
@@ -172,6 +164,22 @@ final class ArknightsMusicRenderer {
         } else {
             let u = (rawPhase - dwellRatio) / (1.0 - dwellRatio)
             easedFrac = u * u * (3.0 - 2.0 * u)
+        }
+
+        // Real-time system Now Playing fusion:
+        // Left turntable + center live track/progress/waveform + right MSR album cover ribbon!
+        if Self.followSystemNowPlaying,
+           Self.layoutMode == .turntableStage,
+           let live = NowPlayingService.shared.currentTrack(),
+           live.hasValidTrack {
+            drawLiveNowPlayingStage(ctx,
+                                    track: live,
+                                    albums: activeAlbums,
+                                    baseIdx: baseIdx,
+                                    frac: easedFrac,
+                                    time: time,
+                                    reducedMotion: reducedMotion)
+            return
         }
 
         let currAlbum = activeAlbums[baseIdx]
@@ -209,10 +217,12 @@ final class ArknightsMusicRenderer {
 
     private func drawLiveNowPlayingStage(_ ctx: CGContext,
                                          track: NowPlayingTrack,
-                                         fallbackAlbums: [ArknightsMusicAsset.AlbumItem],
+                                         albums: [ArknightsMusicAsset.AlbumItem],
+                                         baseIdx: Int,
+                                         frac: Double,
                                          time: Double,
                                          reducedMotion: Bool) {
-        let coverImg = track.artwork ?? fallbackAlbums[0].coverImage
+        let coverImg = track.artwork ?? albums[0].coverImage
         let accent = track.accentRGB
         let r = CGFloat(accent.0)
         let g = CGFloat(accent.1)
@@ -341,32 +351,32 @@ final class ArknightsMusicRenderer {
                                      width: artRadius * 2, height: artRadius * 2))
         ctx.restoreGState()
 
-        // 3. Center Live Track Editorial Display (`x: 544 .. 1440`)
-        let leftX: CGFloat = 544.0
-        let maxW: CGFloat = 860.0
+        // 3. Center Live Track Editorial Display (`x: 532 .. 980`)
+        let leftX: CGFloat = 532.0
+        let maxW: CGFloat = 445.0
 
-        // Source & Live Status Pill (`QQ音乐 · PLAYING` / `PAUSED`)
+        // Source & Live Status Pill (`QQ音乐 · LIVE PLAYING` / `PAUSED`)
         let sourceLabel = "\(track.appName.uppercased()) · \(track.isPlaying ? "LIVE PLAYING" : "PAUSED")"
-        let badgeW = min(280.0, max(150.0, (sourceLabel as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12.0, weight: .bold)]).width + 32.0))
-        let badgeRect = CGRect(x: leftX, y: 66, width: badgeW, height: 28)
-        let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 7, cornerHeight: 7, transform: nil)
+        let badgeW = min(maxW, max(144.0, (sourceLabel as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11.0, weight: .bold)]).width + 26.0))
+        let badgeRect = CGRect(x: leftX, y: 58, width: badgeW, height: 24)
+        let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
         ctx.setFillColor(themeBright.copy(alpha: 0.22) ?? themeBright)
         ctx.addPath(badgePath)
         ctx.fillPath()
         ctx.setStrokeColor(themeBright.copy(alpha: 0.85) ?? themeBright)
-        ctx.setLineWidth(1.4)
+        ctx.setLineWidth(1.2)
         ctx.addPath(badgePath)
         ctx.strokePath()
-        Draw.centeredText(ctx, sourceLabel, cx: Int(badgeRect.midX), y: Int(badgeRect.minY + 6),
-                          font: .systemFont(ofSize: 12.0, weight: .bold), color: themeBright)
+        Draw.centeredText(ctx, sourceLabel, cx: Int(badgeRect.midX), y: Int(badgeRect.minY + 4),
+                          font: .systemFont(ofSize: 11.0, weight: .bold), color: themeBright)
 
-        // Large Track Title (`42pt heavy`)
-        let titleFont = NSFont.systemFont(ofSize: 42.0, weight: .heavy)
+        // Large Track Title (`34pt heavy`)
+        let titleFont = NSFont.systemFont(ofSize: 34.0, weight: .heavy)
         let titleStr = truncateText(track.title, maxWidth: maxW, font: titleFont)
-        Draw.text(ctx, titleStr, x: Int(leftX), y: 112, font: titleFont,
+        Draw.text(ctx, titleStr, x: Int(leftX), y: 98, font: titleFont,
                   color: CGColor(red: 0.99, green: 0.99, blue: 1.0, alpha: 1.0))
 
-        // Artist & Album Line (`20pt semibold`)
+        // Artist & Album Line (`16pt semibold`)
         let artistLine: String
         if !track.artist.isEmpty && !track.album.isEmpty {
             artistLine = "\(track.artist)  ·  \(track.album)"
@@ -375,33 +385,33 @@ final class ArknightsMusicRenderer {
         } else {
             artistLine = track.album.isEmpty ? track.appName : track.album
         }
-        let artistFont = NSFont.systemFont(ofSize: 20.0, weight: .semibold)
+        let artistFont = NSFont.systemFont(ofSize: 16.0, weight: .semibold)
         let artistStr = truncateText(artistLine, maxWidth: maxW, font: artistFont)
-        Draw.text(ctx, artistStr, x: Int(leftX), y: 174, font: artistFont,
+        Draw.text(ctx, artistStr, x: Int(leftX), y: 150, font: artistFont,
                   color: CGColor(red: 0.88, green: 0.91, blue: 0.96, alpha: 0.90))
 
-        // Live Progress Bar + Elapsed / Remaining Timestamps (`y: 256 .. 308`)
+        // Live Progress Bar + Elapsed / Remaining Timestamps (`y: 236 .. 286`)
         let nowEpoch = Date().timeIntervalSince1970
         let elapsed = track.currentElapsed(at: nowEpoch)
         let duration = max(0.0, track.duration)
         let progress = duration > 0.5 ? max(0.0, min(1.0, elapsed / duration)) : 0.0
 
-        let barRect = CGRect(x: leftX, y: 262, width: maxW, height: 10)
-        let barBgPath = CGPath(roundedRect: barRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
+        let barRect = CGRect(x: leftX, y: 242, width: maxW, height: 9)
+        let barBgPath = CGPath(roundedRect: barRect, cornerWidth: 4.5, cornerHeight: 4.5, transform: nil)
         ctx.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.16))
         ctx.addPath(barBgPath)
         ctx.fillPath()
 
-        let fillW = max(10.0, barRect.width * CGFloat(progress))
+        let fillW = max(9.0, barRect.width * CGFloat(progress))
         let fillRect = CGRect(x: barRect.minX, y: barRect.minY, width: fillW, height: barRect.height)
-        let fillPath = CGPath(roundedRect: fillRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
+        let fillPath = CGPath(roundedRect: fillRect, cornerWidth: 4.5, cornerHeight: 4.5, transform: nil)
         ctx.setFillColor(themeBright)
         ctx.addPath(fillPath)
         ctx.fillPath()
 
         // Glowing scrubber thumb
         let knobX = min(barRect.maxX, barRect.minX + fillW)
-        let knobRect = CGRect(x: knobX - 8, y: barRect.midY - 8, width: 16, height: 16)
+        let knobRect = CGRect(x: knobX - 7, y: barRect.midY - 7, width: 14, height: 14)
         ctx.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.95))
         ctx.fillEllipse(in: knobRect)
 
@@ -409,16 +419,16 @@ final class ArknightsMusicRenderer {
         let remainStr = duration > 0.5 ? "-\(Self.formatTime(max(0.0, duration - elapsed)))" : "--:--"
         let totalStr = duration > 0.5 ? Self.formatTime(duration) : "--:--"
         let rightTimeStr = "\(remainStr)  /  \(totalStr)"
-        let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 15.0, weight: .semibold)
+        let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold)
         let rightTimeW = (rightTimeStr as NSString).size(withAttributes: [.font: timeFont]).width
-        Draw.text(ctx, elapsedStr, x: Int(leftX), y: 284, font: timeFont,
+        Draw.text(ctx, elapsedStr, x: Int(leftX), y: 264, font: timeFont,
                   color: CGColor(red: 0.94, green: 0.96, blue: 1.0, alpha: 0.92))
-        Draw.text(ctx, rightTimeStr, x: Int(barRect.maxX - rightTimeW), y: 284, font: timeFont,
+        Draw.text(ctx, rightTimeStr, x: Int(barRect.maxX - rightTimeW), y: 264, font: timeFont,
                   color: CGColor(red: 0.85, green: 0.88, blue: 0.94, alpha: 0.78))
 
-        // Acoustic Waveform Bar (`y: 356 .. 418`)
-        let barCount = 47
-        let barW: CGFloat = 7.0
+        // Live Acoustic Waveform Bar (`y: 356 .. 418`)
+        let barCount = 29
+        let barW: CGFloat = 6.5
         let barGap: CGFloat = (maxW - barW * CGFloat(barCount)) / CGFloat(barCount - 1)
         let baseWaveY: CGFloat = 418.0
         for bIdx in 0..<barCount {
@@ -427,39 +437,44 @@ final class ArknightsMusicRenderer {
             if reducedMotion || !track.isPlaying {
                 norm = 0.22 * env
             } else {
-                let wave1 = sin(time * 4.8 + Double(bIdx) * 0.42)
-                let wave2 = cos(time * 3.1 - Double(bIdx) * 0.29)
+                let wave1 = sin(time * 4.8 + Double(bIdx) * 0.45)
+                let wave2 = cos(time * 3.1 - Double(bIdx) * 0.31)
                 norm = max(0.10, (0.50 + 0.32 * wave1 + 0.18 * wave2) * env)
             }
-            let h = CGFloat(6.0 + norm * 46.0)
+            let h = CGFloat(6.0 + norm * 48.0)
             let bx = leftX + CGFloat(bIdx) * (barW + barGap)
             let bRect = CGRect(x: bx, y: baseWaveY - h, width: barW, height: h)
-            let bPath = CGPath(roundedRect: bRect, cornerWidth: 3.5, cornerHeight: 3.5, transform: nil)
+            let bPath = CGPath(roundedRect: bRect, cornerWidth: 3.2, cornerHeight: 3.2, transform: nil)
             ctx.setFillColor(bIdx % 2 == 0 ? themeBright : (themeBright.copy(alpha: 0.52) ?? themeBright))
             ctx.addPath(bPath)
             ctx.fillPath()
         }
 
-        // 4. Right Giant Crisp Album Cover Showcase (`x: 1474 .. 1842, y: 56 .. 424`)
-        let coverRect = CGRect(x: 1474, y: 56, width: 368, height: 368)
-        let cornerR: CGFloat = 18.0
-        ctx.saveGState()
-        ctx.setFillColor(CGColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 0.45))
-        ctx.addPath(CGPath(roundedRect: coverRect.offsetBy(dx: 0, dy: 10), cornerWidth: cornerR, cornerHeight: cornerR, transform: nil))
-        ctx.fillPath()
-        ctx.restoreGState()
+        // 4. Right Single-Row Oversized MSR Album Cover Ribbon (`x: 1005 .. 1920`)
+        // Keeps the 48 official Monster Siren Records covers gliding alongside the live QQ Music turntable!
+        let coverSize: CGFloat = 308.0
+        let pitch: Double = 356.0
+        let startX: Double = 1030.0
+        let cardY: CGFloat = 62.0
 
         ctx.saveGState()
-        let coverPath = CGPath(roundedRect: coverRect, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
-        ctx.addPath(coverPath)
-        ctx.clip()
-        drawCGImage(ctx, coverImg, in: coverRect)
+        ctx.clip(to: CGRect(x: 995, y: 0, width: 925, height: 480))
+        for slot in 0...3 {
+            let albumIdx = (baseIdx + 1 + slot) % albums.count
+            let item = albums[albumIdx]
+            let drawX = CGFloat(startX + (Double(slot) - frac) * pitch)
+            if drawX > 1940 || drawX + coverSize < 960 {
+                continue
+            }
+            let cardRect = CGRect(x: drawX, y: cardY, width: coverSize, height: coverSize)
+            drawSingleRowLargeAlbumCard(ctx,
+                                        album: item,
+                                        rect: cardRect,
+                                        isNextUp: slot == 0,
+                                        time: time,
+                                        reducedMotion: reducedMotion)
+        }
         ctx.restoreGState()
-
-        ctx.setStrokeColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.32))
-        ctx.setLineWidth(2.0)
-        ctx.addPath(coverPath)
-        ctx.strokePath()
     }
 
     private static func formatTime(_ seconds: Double) -> String {
@@ -1004,7 +1019,7 @@ final class ArknightsMusicRenderer {
 
     // MARK: - Helpers
 
-    private func truncateText(_ text: String, maxWidth: CGFloat, font: NSFont) -> String {
+    static func truncate(_ text: String, maxWidth: CGFloat, font: NSFont) -> String {
         if (text as NSString).size(withAttributes: [.font: font]).width <= maxWidth {
             return text
         }
@@ -1017,6 +1032,10 @@ final class ArknightsMusicRenderer {
             }
         }
         return text
+    }
+
+    private func truncateText(_ text: String, maxWidth: CGFloat, font: NSFont) -> String {
+        return Self.truncate(text, maxWidth: maxWidth, font: font)
     }
 
     private func drawCGImage(_ ctx: CGContext, _ image: CGImage, in rect: CGRect) {

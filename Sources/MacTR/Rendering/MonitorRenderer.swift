@@ -468,6 +468,8 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
             renderNetworkWidget(ctx, net: net, in: frame)
         case .gauges:
             renderGaugesWidget(ctx, cpu: cpu, mem: mem, temp: temp, sys: sys, in: frame)
+        case .nowPlaying:
+            renderNowPlayingWidget(ctx, in: frame)
         }
     }
 
@@ -668,6 +670,198 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
             Draw.centeredText(ctx, up, cx: Int(frame.midX), y: Int(frame.maxY) - 22,
                               font: Fonts.system(14), color: Color.textD)
         }
+    }
+
+    /// Standalone Now Playing widget (`1×1`, `1×2`, `2×1`, `2×2`) for the 5×2 grid layout.
+    /// Shows live QQ Music / Apple Music / MediaRemote cover art, track metadata, progress bar
+    /// and subtle waveform; gracefully falls back to an MSR showcase card when nothing is playing.
+    private func renderNowPlayingWidget(_ ctx: CGContext, in frame: CGRect) {
+        let now = Date().timeIntervalSinceReferenceDate
+        let live = NowPlayingService.shared.currentTrack()
+        let hasLive = live?.hasValidTrack == true
+        let fallback = ArknightsMusicAsset.albums.first
+        let coverImg = (hasLive ? live?.artwork : nil) ?? fallback?.coverImage
+
+        let accentRGB: (Double, Double, Double)
+        if let t = live, hasLive {
+            accentRGB = t.accentRGB
+        } else if let fb = fallback {
+            accentRGB = fb.accentColorRGB
+        } else {
+            accentRGB = (0.35, 0.72, 0.90)
+        }
+
+        let r = CGFloat(accentRGB.0)
+        let g = CGFloat(accentRGB.1)
+        let b = CGFloat(accentRGB.2)
+        let maxC = max(r, max(g, b))
+        let boost = maxC > 0.05 ? min(1.38, 0.94 / maxC) : 1.0
+        let accentCol = CGColor(red: min(1.0, r * boost + 0.10),
+                                green: min(1.0, g * boost + 0.10),
+                                blue: min(1.0, b * boost + 0.10),
+                                alpha: 1.0)
+
+        let cornerR: CGFloat = 14.0
+        let panelPath = CGPath(roundedRect: frame, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
+
+        ctx.saveGState()
+        ctx.addPath(panelPath)
+        ctx.clip()
+
+        if let img = coverImg {
+            let bgKey = hasLive ? "wlive:\(live?.artworkHash ?? 0):\(live?.title ?? "")" : "wmsr:\(fallback?.id ?? "0")"
+            let blurred = ArknightsMusicRenderer.frostedBackdrop(key: bgKey, image: img)
+            ctx.interpolationQuality = .high
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: frame.minY + frame.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(blurred, in: frame.insetBy(dx: -18, dy: -18))
+            ctx.restoreGState()
+        }
+        let veilTop = CGColor(red: r * 0.24 + 0.05, green: g * 0.24 + 0.06, blue: b * 0.24 + 0.08, alpha: 0.76)
+        let veilBot = CGColor(red: 0.04, green: 0.05, blue: 0.08, alpha: 0.88)
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                 colors: [veilTop, veilBot] as CFArray,
+                                 locations: [0.0, 1.0]) {
+            ctx.drawLinearGradient(grad, start: CGPoint(x: frame.minX, y: frame.minY),
+                                   end: CGPoint(x: frame.minX, y: frame.maxY), options: [])
+        }
+
+        let titleStr = hasLive ? (live?.title ?? "") : (fallback?.title ?? "等待播放")
+        let subStr: String
+        if let t = live, hasLive {
+            if !t.artist.isEmpty && !t.album.isEmpty {
+                subStr = "\(t.artist) · \(t.album)"
+            } else if !t.artist.isEmpty {
+                subStr = t.artist
+            } else {
+                subStr = t.appName
+            }
+        } else {
+            subStr = "QQ 音乐 / Apple Music · 待机"
+        }
+        let sourceStr = hasLive
+            ? "\(live!.appName.uppercased()) · \(live!.isPlaying ? "LIVE" : "PAUSED")"
+            : "NOW PLAYING · STANDBY"
+        let isPlaying = hasLive && (live?.isPlaying == true)
+        let elapsed = hasLive ? (live?.currentElapsed() ?? 0.0) : 0.0
+        let duration = hasLive ? max(0.0, live?.duration ?? 0.0) : 0.0
+        let progress = duration > 0.5 ? max(0.0, min(1.0, elapsed / duration)) : 0.0
+
+        func drawRoundedCover(_ img: CGImage?, in rect: CGRect, radius: CGFloat) {
+            guard let img else { return }
+            let p = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            ctx.saveGState()
+            ctx.addPath(p)
+            ctx.clip()
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: rect.minY + rect.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(img, in: rect)
+            ctx.restoreGState()
+            ctx.restoreGState()
+            ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.30))
+            ctx.setLineWidth(1.5)
+            ctx.addPath(p)
+            ctx.strokePath()
+        }
+
+        func drawProgressAndWave(x: CGFloat, y: CGFloat, w: CGFloat, showWave: Bool) {
+            let barH: CGFloat = 6.0
+            let barR = CGRect(x: x, y: y, width: w, height: barH)
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.18))
+            ctx.addPath(CGPath(roundedRect: barR, cornerWidth: 3, cornerHeight: 3, transform: nil))
+            ctx.fillPath()
+
+            let fw = max(6.0, w * CGFloat(progress))
+            ctx.setFillColor(accentCol)
+            ctx.addPath(CGPath(roundedRect: CGRect(x: x, y: y, width: fw, height: barH), cornerWidth: 3, cornerHeight: 3, transform: nil))
+            ctx.fillPath()
+
+            let fmt: (Double) -> String = { sec in
+                let s = max(0, Int(sec.rounded(.down)))
+                return String(format: "%d:%02d", s / 60, s % 60)
+            }
+            let tFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+            let leftT = hasLive ? fmt(elapsed) : "--:--"
+            let rightT = (hasLive && duration > 0.5) ? "-\(fmt(max(0, duration - elapsed)))" : "--:--"
+            let rightW = (rightT as NSString).size(withAttributes: [.font: tFont]).width
+            Draw.text(ctx, leftT, x: Int(x), y: Int(y + 11), font: tFont, color: CGColor(red: 0.92, green: 0.95, blue: 1, alpha: 0.88))
+            Draw.text(ctx, rightT, x: Int(x + w - rightW), y: Int(y + 11), font: tFont, color: CGColor(red: 0.82, green: 0.86, blue: 0.92, alpha: 0.72))
+
+            if showWave {
+                let bars = max(12, min(28, Int(w / 14)))
+                let bw: CGFloat = 4.5
+                let gap = (w - bw * CGFloat(bars)) / CGFloat(max(1, bars - 1))
+                let baseY = y + 58.0
+                for bi in 0..<bars {
+                    let env = sin(Double(bi) / Double(max(1, bars - 1)) * .pi)
+                    let norm = isPlaying
+                        ? max(0.12, (0.50 + 0.34 * sin(now * 5.0 + Double(bi) * 0.45) + 0.16 * cos(now * 3.2 - Double(bi) * 0.3)) * env)
+                        : (0.18 * env)
+                    let bh = CGFloat(4.0 + norm * 24.0)
+                    let br = CGRect(x: x + CGFloat(bi) * (bw + gap), y: baseY - bh, width: bw, height: bh)
+                    ctx.setFillColor(bi % 2 == 0 ? accentCol : (accentCol.copy(alpha: 0.5) ?? accentCol))
+                    ctx.addPath(CGPath(roundedRect: br, cornerWidth: 2, cornerHeight: 2, transform: nil))
+                    ctx.fillPath()
+                }
+            }
+        }
+
+        let isWide = frame.width > frame.height * 1.15
+        let pad: CGFloat = 16.0
+        if isWide {
+            let coverSide = min(frame.height - pad * 2, frame.width * 0.44)
+            let coverRect = CGRect(x: frame.minX + pad, y: frame.midY - coverSide * 0.5, width: coverSide, height: coverSide)
+            drawRoundedCover(coverImg, in: coverRect, radius: 12.0)
+
+            let tx = coverRect.maxX + 18.0
+            let tw = max(80.0, frame.maxX - pad - tx)
+            let isTall = frame.height >= 320.0
+            Draw.text(ctx, sourceStr, x: Int(tx), y: Int(coverRect.minY + (isTall ? 14 : 4)),
+                      font: .systemFont(ofSize: 11.0, weight: .bold), color: accentCol)
+            let titleFont = NSFont.systemFont(ofSize: isTall ? 26.0 : 20.0, weight: .heavy)
+            Draw.text(ctx, ArknightsMusicRenderer.truncate(titleStr, maxWidth: tw, font: titleFont),
+                      x: Int(tx), y: Int(coverRect.minY + (isTall ? 40 : 24)),
+                      font: titleFont, color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.98))
+            let subFont = NSFont.systemFont(ofSize: isTall ? 15.0 : 13.0, weight: .medium)
+            Draw.text(ctx, ArknightsMusicRenderer.truncate(subStr, maxWidth: tw, font: subFont),
+                      x: Int(tx), y: Int(coverRect.minY + (isTall ? 78 : 52)),
+                      font: subFont, color: CGColor(red: 0.86, green: 0.90, blue: 0.96, alpha: 0.84))
+
+            let barY = isTall ? (coverRect.maxY - 96.0) : (coverRect.maxY - 30.0)
+            drawProgressAndWave(x: tx, y: barY, w: tw, showWave: isTall)
+        } else {
+            let isCompact = frame.height < 280.0
+            let coverSide = isCompact ? min(frame.width - pad * 2, frame.height * 0.48) : min(frame.width - pad * 2, frame.height * 0.56)
+            let coverRect = CGRect(x: frame.midX - coverSide * 0.5, y: frame.minY + pad, width: coverSide, height: coverSide)
+            drawRoundedCover(coverImg, in: coverRect, radius: 12.0)
+
+            let tx = frame.minX + pad
+            let tw = frame.width - pad * 2
+            var cy = coverRect.maxY + (isCompact ? 8.0 : 14.0)
+            if !isCompact {
+                Draw.text(ctx, sourceStr, x: Int(tx), y: Int(cy),
+                          font: .systemFont(ofSize: 10.5, weight: .bold), color: accentCol)
+                cy += 18.0
+            }
+            let titleFont = NSFont.systemFont(ofSize: isCompact ? 15.0 : 20.0, weight: .heavy)
+            Draw.text(ctx, ArknightsMusicRenderer.truncate(titleStr, maxWidth: tw, font: titleFont),
+                      x: Int(tx), y: Int(cy), font: titleFont, color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.98))
+            cy += isCompact ? 20.0 : 28.0
+            let subFont = NSFont.systemFont(ofSize: isCompact ? 11.5 : 13.5, weight: .medium)
+            Draw.text(ctx, ArknightsMusicRenderer.truncate(subStr, maxWidth: tw, font: subFont),
+                      x: Int(tx), y: Int(cy), font: subFont, color: CGColor(red: 0.86, green: 0.90, blue: 0.96, alpha: 0.84))
+
+            let barY = frame.maxY - (isCompact ? 34.0 : 44.0)
+            drawProgressAndWave(x: tx, y: barY, w: tw, showWave: false)
+        }
+
+        ctx.restoreGState()
+        ctx.setStrokeColor(accentCol.copy(alpha: 0.42) ?? accentCol)
+        ctx.setLineWidth(1.5)
+        ctx.addPath(panelPath)
+        ctx.strokePath()
     }
 
     // MARK: - Status zone contents (no panel frame; positioned from the rect's top)

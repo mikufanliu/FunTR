@@ -62,6 +62,7 @@ enum WidgetKind: String, CaseIterable, Codable, Sendable {
     case clock
     case network
     case gauges
+    case nowPlaying = "now_playing"
 
     /// Smallest span that still renders legibly. The agents panel splits into a list
     /// plus a detail column, so it collapses below three columns; the dials need the
@@ -74,6 +75,7 @@ enum WidgetKind: String, CaseIterable, Codable, Sendable {
         case .clock:        return (1, 1)
         case .network:      return (1, 1)
         case .gauges:       return (1, 1)
+        case .nowPlaying:   return (1, 1)
         }
     }
 
@@ -86,6 +88,7 @@ enum WidgetKind: String, CaseIterable, Codable, Sendable {
         case .clock:         return "时钟"
         case .network:       return "网络"
         case .gauges:        return "仪表环"
+        case .nowPlaying:    return "正在播放"
         }
     }
 
@@ -100,6 +103,7 @@ enum WidgetKind: String, CaseIterable, Codable, Sendable {
         case .clock:         return [(1, 1), (2, 1), (1, 2)]
         case .network:       return [(1, 1), (2, 1)]
         case .gauges:        return [(1, 1), (2, 1)]
+        case .nowPlaying:    return [(1, 2), (2, 2), (2, 1), (1, 1)]
         }
     }
 }
