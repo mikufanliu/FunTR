@@ -119,14 +119,41 @@ while IFS= read -r rp; do
 done < <(otool -l "$APP/Contents/MacOS/FunTR" | awk '/LC_RPATH/{f=1} f&&/ path /{print $2; f=0}')
 
 # ---------------------------------------------------------------- sign
-# Ad-hoc. Sign nested code before the outer bundle, otherwise the outer seal is
-# computed over unsigned contents and fails verification.
-echo "==> ad-hoc signing"
-for lib in "$APP/Contents/Frameworks/"*; do
-    [[ -e "$lib" ]] || continue
-    codesign --force --timestamp=none --sign - "$lib"
-done
-codesign --force --timestamp=none --sign - "$APP"
+# Keep a consistent signing identity across builds so macOS retains Input Monitoring
+# / Accessibility privacy grants across updates. Order of preference:
+#   1. $FUNTR_SIGN_IDENTITY
+#   2. Developer ID Application certificate in keychain
+#   3. Self-signed "FunTR Code Signing" certificate (create once: packaging/create-macos-signing-cert.sh)
+#   4. Apple Development certificate in keychain
+#   5. Ad-hoc fallback ("-")
+SIGN_IDENTITY="${FUNTR_SIGN_IDENTITY:-}"
+if [[ -z "$SIGN_IDENTITY" ]]; then
+    SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/{print $2; exit}')"
+fi
+if [[ -z "$SIGN_IDENTITY" ]]; then
+    if security find-identity -p codesigning 2>/dev/null | grep -q '"FunTR Code Signing"'; then
+        SIGN_IDENTITY="FunTR Code Signing"
+    fi
+fi
+if [[ -z "$SIGN_IDENTITY" ]]; then
+    SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/{print $2; exit}')"
+fi
+
+if [[ -n "$SIGN_IDENTITY" ]]; then
+    echo "==> signing with stable certificate: $SIGN_IDENTITY"
+    for lib in "$APP/Contents/Frameworks/"*; do
+        [[ -e "$lib" ]] || continue
+        codesign --force --timestamp=none --sign "$SIGN_IDENTITY" "$lib"
+    done
+    codesign --force --timestamp=none --sign "$SIGN_IDENTITY" --identifier "com.mikufanliu.FunTR" "$APP"
+else
+    echo "==> ad-hoc signing (run packaging/create-macos-signing-cert.sh once for persistent Input Monitoring permission)"
+    for lib in "$APP/Contents/Frameworks/"*; do
+        [[ -e "$lib" ]] || continue
+        codesign --force --timestamp=none --sign - "$lib"
+    done
+    codesign --force --timestamp=none --sign - "$APP"
+fi
 
 # ---------------------------------------------------------------- verify
 echo "==> verifying"
