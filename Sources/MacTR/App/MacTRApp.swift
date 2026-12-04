@@ -432,13 +432,18 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         menu.addItem(.separator())
 
-        // Display Groups — clean 3-tier menu instead of a 19-item flat wall
+        // Display Groups — clean grouped menu
         let sysItem = NSMenuItem(title: "🖥️ 系统监控 (System Monitor)", action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
         sysItem.target = self
         sysItem.representedObject = DisplaySet.systemMonitor.rawValue
         menu.addItem(sysItem)
 
-        // Arcade Hall Submenu (10 scenes)
+        let kuroCatItem = NSMenuItem(title: "🐈‍⬛ 打字小黑猫 (KuroCat)", action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
+        kuroCatItem.target = self
+        kuroCatItem.representedObject = DisplaySet.kuroCat.rawValue
+        menu.addItem(kuroCatItem)
+
+        // Arcade Hall Submenu
         let arcadeMenu = NSMenu()
         for set in DisplayGroup.arcade.scenes {
             let item = NSMenuItem(title: set.rawValue, action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
@@ -446,12 +451,12 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             item.representedObject = set.rawValue
             arcadeMenu.addItem(item)
         }
-        let arcadeRoot = NSMenuItem(title: "🕹️ AI 游戏厅 (10 场景)", action: nil, keyEquivalent: "")
+        let arcadeRoot = NSMenuItem(title: "🕹️ AI 游戏厅 (\(DisplayGroup.arcade.scenes.count) 场景)", action: nil, keyEquivalent: "")
         arcadeRoot.submenu = arcadeMenu
         arcadeRoot.representedObject = "group:\(DisplayGroup.arcade.rawValue)"
         menu.addItem(arcadeRoot)
 
-        // Arknights Gallery Submenu (8 scenes)
+        // Arknights Gallery Submenu
         let arknightsMenu = NSMenu()
         for set in DisplayGroup.arknights.scenes {
             let item = NSMenuItem(title: set.rawValue, action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
@@ -459,7 +464,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             item.representedObject = set.rawValue
             arknightsMenu.addItem(item)
         }
-        let arknightsRoot = NSMenuItem(title: "◆ 明日方舟展馆 (8 场景)", action: nil, keyEquivalent: "")
+        let arknightsRoot = NSMenuItem(title: "◆ 明日方舟展馆 (\(DisplayGroup.arknights.scenes.count) 场景)", action: nil, keyEquivalent: "")
         arknightsRoot.submenu = arknightsMenu
         arknightsRoot.representedObject = "group:\(DisplayGroup.arknights.rawValue)"
         menu.addItem(arknightsRoot)
@@ -557,16 +562,18 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             if let tag = item.representedObject as? String {
                 if tag == DisplaySet.systemMonitor.rawValue {
                     item.state = appState.currentSet == .systemMonitor ? .on : .off
+                } else if tag == DisplaySet.kuroCat.rawValue {
+                    item.state = appState.currentSet == .kuroCat ? .on : .off
                 } else if tag == "group:\(DisplayGroup.arcade.rawValue)" {
                     item.state = activeGroup == .arcade ? .on : .off
                     item.title = activeGroup == .arcade
                         ? "🕹️ AI 游戏厅 · \(appState.currentSet.rawValue)"
-                        : "🕹️ AI 游戏厅 (10 场景)"
+                        : "🕹️ AI 游戏厅 (\(DisplayGroup.arcade.scenes.count) 场景)"
                 } else if tag == "group:\(DisplayGroup.arknights.rawValue)" {
                     item.state = activeGroup == .arknights ? .on : .off
                     item.title = activeGroup == .arknights
                         ? "◆ 明日方舟展馆 · \(appState.currentSet.rawValue)"
-                        : "◆ 明日方舟展馆 (8 场景)"
+                        : "◆ 明日方舟展馆 (\(DisplayGroup.arknights.scenes.count) 场景)"
                 } else if tag == "rotateRoot" {
                     item.title = appState.autoRotateMode == .off
                         ? "🔁 场景轮播与启动动画"
