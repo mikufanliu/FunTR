@@ -118,12 +118,11 @@ final class AgentIntegrationTests: XCTestCase {
     func testPersistedDisplayMigrationAndCLISelection() {
         XCTAssertEqual(DisplaySet.allCases, [
             .systemMonitor, .arcadeRoulette,
-            .fighterArena, .cyberBartender, .coinPusher, .oceanFishing,
-            .clawCrane, .gachaCapsule, .arknightsModules,
+            .coinPusher, .oceanFishing, .arknightsModules,
             .arknightsMedals, .arknightsRelics, .arknightsSkins,
             .arknightsMaterials, .arknightsMusic, .arknightsEnemies, .arknightsFurnitures
         ])
-        for name in ["Agent Engine · 机械工作台", "旧压力核心", "机械大转盘", "废土滚筒", "美漫老虎机", "音游太鼓机"] {
+        for name in ["Agent Engine · 机械工作台", "旧压力核心", "机械大转盘", "废土滚筒", "美漫老虎机", "音游太鼓机", "AI格斗擂台", "赛博调酒馆", "街机抓娃娃机", "赛博扭蛋机"] {
             XCTAssertEqual(DisplaySet.restored(name), .arcadeRoulette)
             XCTAssertEqual(DisplaySet.initial(arguments: ["FunTR"], stored: name), .arcadeRoulette)
         }

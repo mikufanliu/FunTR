@@ -22,23 +22,19 @@
 
 菜单栏与设置面板按三大主题分组折叠收纳，避免平铺过长：
 - `🖥️ 系统监控 (System Monitor)`
-- `🕹️ AI 游戏厅 (7 场景)` — 支持组内定时轮播或「每喷发 N 次自动切换下一台街机」，开机播放赛博霓虹街机 POST 自检启动动画
+- `🕹️ AI 游戏厅 (3 场景)` — 支持组内定时轮播或「每喷发 N 次自动切换下一台街机」，开机播放赛博霓虹街机 POST 自检启动动画
 - `◆ 明日方舟展馆 (8 场景)` — 支持组内定时轮播或「播完 N 个展示单元自动切换下一馆」，开机播放罗德岛 PRTS 神经连接启动动画；其中时装橱窗支持独立背景切换频率与背景池多选，唱片机/领袖/家具均支持各自的展品池多选
 
 场景切换与开机动画由 `Sources/MacTR/Rendering/BootIntroRenderer.swift` 统一绘制（支持 `--boot-intro --snapshot <path.png>` 离线快照验证）。可通过菜单栏或命令行 `--agent-view <commandName>` 启动：
 
-### A. 系统监控与 AI 街机/机械互动舞台（8 套，实时响应 Claude/Codex 工具调用）
+### A. 系统监控与 AI 街机/机械互动舞台（4 套，实时响应 Claude/Codex 工具调用）
 
 | 枚举名 (`DisplaySet`) | 中文名称 | `--agent-view` 参数 | 渲染器与资源文件 | 核心机制说明 |
 |---|---|---|---|---|
 | `.systemMonitor` | `System Monitor` | `system` | `MonitorRenderer.swift` + `SkadiAsset.swift` | 经典三栏仪表盘：`OPERATOR (斯卡蒂 Spine 动作人偶)` \| `AI AGENTS 控制塔` \| `STATUS (时钟/农历/网络/温度)` |
 | `.arcadeRoulette` | `街机水果机` | `roulette` | `ArcadeRouletteRenderer.swift` + `ComicSlotAsset.swift` | 24 格环状跑马灯街机盘 + 中央双联数码管与筹码倍率 |
-| `.fighterArena` | `AI格斗擂台` | `fighter` | `FighterArenaRenderer.swift` + `FighterArenaAsset.swift` | 16-bit 街机格斗擂台，AI 工具调用驱动角色出招、波升连段、KO 与血条 |
-| `.cyberBartender` | `赛博调酒馆` | `bartender` | `CyberBartenderRenderer.swift` + `CyberBartenderAsset.swift` | 赛博朋克霓虹吧台（参考 VA-11 Hall-A），点单、Shaker 摇酒、彩虹分层注入与干员顾客 |
 | `.coinPusher` | `黄金推币机` | `pusher` | `CoinPusherRenderer.swift` + `CoinPusherAsset.swift` | 重型黄铜物理推币机，工具调用投币、钉阵弹跳、往复推板与金币瀑布掉落 |
 | `.oceanFishing` | `深海捕鱼机` | `fishing` | `OceanFishingRenderer.swift` + `OceanFishingAsset.swift` | 双联重型电磁炮台 + 多层深海鱼群（含黄金巨鲸 BOSS）+ 锁定激光与爆金 |
-| `.clawCrane` | `街机抓娃娃机` | `claw` | `ClawCraneRenderer.swift` + `ClawCraneAsset.swift` | 赛博天车机械爪，含天车横移、缆绳下放、三指闭合抓取玩偶与出奖洞口 |
-| `.gachaCapsule` | `赛博扭蛋机` | `gacha` | `GachaCapsuleRenderer.swift` + `GachaCapsuleAsset.swift` | 透明球舱 + 螺旋滑道 + 扭蛋弹开揭晓 SSR 藏品 + 重装甲黄铜出货档案舱与竖向充能柱 |
 
 ### B. 明日方舟原生美术与图鉴展馆（8 套，100% PRTS / 塞壬唱片官方原生资源）
 
@@ -57,7 +53,7 @@
 
 - **3 级菜单分类 (`DisplayGroup`)**：
   - `🖥️ 系统监控`（`.systemMonitor`）
-  - `🕹️ AI 游戏厅`（7 套街机互动场景）
+  - `🕹️ AI 游戏厅`（3 套街机互动场景）
   - `◆ 明日方舟展馆`（8 套方舟原生图鉴场景）
 - **双模式组内自动轮播 (`AutoRotateMode`)**：
   - `.off`：关闭自动轮播

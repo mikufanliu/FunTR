@@ -15,12 +15,8 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     private let collector = SystemMetricsCollector()
     private let agentCollector = AgentUsageCollector()
     private let arcadeRoulette = ArcadeRouletteRenderer()
-    private let fighterArena = FighterArenaRenderer()
-    private let cyberBartender = CyberBartenderRenderer()
     private let coinPusher = CoinPusherRenderer()
     private let oceanFishing = OceanFishingRenderer()
-    private let clawCrane = ClawCraneRenderer()
-    private let gachaCapsule = GachaCapsuleRenderer()
     private let arknightsModules = ArknightsModuleRenderer()
     private let arknightsMedals = ArknightsMedalRenderer()
     private let arknightsRelics = ArknightsRelicRenderer()
@@ -538,18 +534,10 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
             renderScreensaver(ctx)
         } else if set == .arcadeRoulette {
             arcadeRoulette.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
-        } else if set == .fighterArena {
-            fighterArena.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
-        } else if set == .cyberBartender {
-            cyberBartender.draw(ctx, entries: stageEntries, scene: stageScene, audioPlaying: audioPlaying, demo: demoMode, reducedMotion: reduced)
         } else if set == .coinPusher {
             coinPusher.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else if set == .oceanFishing {
             oceanFishing.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
-        } else if set == .clawCrane {
-            clawCrane.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
-        } else if set == .gachaCapsule {
-            gachaCapsule.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else if set == .arknightsModules {
             arknightsModules.draw(ctx, time: time, reducedMotion: reduced)
         } else if set == .arknightsMedals {

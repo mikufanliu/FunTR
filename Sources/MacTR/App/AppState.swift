@@ -52,12 +52,8 @@ enum AutoRotateMode: String, CaseIterable, Identifiable, Sendable {
 enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     case systemMonitor = "System Monitor"
     case arcadeRoulette = "街机水果机"
-    case fighterArena = "AI格斗擂台"
-    case cyberBartender = "赛博调酒馆"
     case coinPusher = "黄金推币机"
     case oceanFishing = "深海捕鱼机"
-    case clawCrane = "街机抓娃娃机"
-    case gachaCapsule = "赛博扭蛋机"
     case arknightsModules = "方舟模组画廊"
     case arknightsMedals = "方舟蚀刻章墙"
     case arknightsRelics = "方舟肉鸽藏品柜"
@@ -74,9 +70,7 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .systemMonitor:
             return .system
-        case .arcadeRoulette, .fighterArena,
-             .cyberBartender, .coinPusher, .oceanFishing, .clawCrane,
-             .gachaCapsule:
+        case .arcadeRoulette, .coinPusher, .oceanFishing:
             return .arcade
         case .arknightsModules, .arknightsMedals, .arknightsRelics, .arknightsSkins,
              .arknightsMaterials, .arknightsMusic, .arknightsEnemies, .arknightsFurnitures:
@@ -87,12 +81,8 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .systemMonitor: "system"
         case .arcadeRoulette: "roulette"
-        case .fighterArena: "fighter"
-        case .cyberBartender: "bartender"
         case .coinPusher: "pusher"
         case .oceanFishing: "fishing"
-        case .clawCrane: "claw"
-        case .gachaCapsule: "gacha"
         case .arknightsModules: "modules"
         case .arknightsMedals: "medals"
         case .arknightsRelics: "relics"
@@ -115,7 +105,10 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     }
 
     static func restored(_ value: String?) -> Self {
-        if let value, ["Agent Engine · 机械工作台", "旧压力核心", "机械大转盘", "废土滚筒", "美漫老虎机", "音游太鼓机"].contains(value) {
+        if let value, [
+            "Agent Engine · 机械工作台", "旧压力核心", "机械大转盘", "废土滚筒",
+            "美漫老虎机", "音游太鼓机", "AI格斗擂台", "赛博调酒馆", "街机抓娃娃机", "赛博扭蛋机"
+        ].contains(value) {
             return .arcadeRoulette
         }
         return value.flatMap(Self.init(rawValue:)) ?? .systemMonitor
@@ -686,8 +679,7 @@ final class DisplayEngine: @unchecked Sendable {
 
                 switch set {
                 case .systemMonitor, .arcadeRoulette,
-                     .fighterArena, .cyberBartender, .coinPusher, .oceanFishing,
-                     .clawCrane, .gachaCapsule, .arknightsModules,
+                     .coinPusher, .oceanFishing, .arknightsModules,
                      .arknightsMedals, .arknightsRelics, .arknightsSkins,
                      .arknightsMaterials, .arknightsMusic, .arknightsEnemies, .arknightsFurnitures:
                     if let image = monitorRenderer.render(displaySet: set) {
