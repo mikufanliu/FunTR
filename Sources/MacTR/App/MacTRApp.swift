@@ -6,6 +6,7 @@
 // CLI mode: --cli flag for headless operation.
 
 import AppKit
+import KuroCatCore
 import os
 import SwiftUI
 
@@ -127,7 +128,8 @@ struct MacTREntry {
 
             // Prime metrics collection (required for real data render)
             renderer.startMetrics()
-            if DisplaySet.initial() == .arknightsMusic {
+            let initSet = DisplaySet.initial()
+            if initSet == .arknightsMusic || initSet == .kuroCat {
                 _ = NowPlayingService.shared.fetchOnceSynchronously(timeout: 2.5)
             }
             guard renderer.waitForFirstFrame() != nil else {
@@ -328,6 +330,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     func applicationWillTerminate(_ notification: Notification) {
         updateTimer?.invalidate()
         NowPlayingService.shared.stop()
+        KuroCatBridge.shared.stop()
         appState.stop()
     }
 

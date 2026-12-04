@@ -3,6 +3,7 @@
 // Tabs: General | Display | Device | About
 
 import AppKit
+import KuroCatCore
 import ServiceManagement
 import SwiftUI
 
@@ -43,6 +44,10 @@ struct SettingsView: View {
     @State private var furnitureLayoutMode: ArknightsFurnitureRenderer.LayoutMode = ArknightsFurnitureRenderer.layoutMode
     @State private var furnitureScrollSpeed: Double = ArknightsFurnitureRenderer.scrollSpeedPtsPerSec
     @State private var enabledFurnitures: Set<String> = ArknightsFurnitureRenderer.enabledThemeIDs
+    @State private var kuroCatCoat: String = KuroCatBridge.shared.coatThemeRaw
+    @State private var kuroCatEye: String = KuroCatBridge.shared.eyeThemeRaw
+    @State private var kuroCatKeyboard: String = KuroCatBridge.shared.keyboardThemeRaw
+    @State private var kuroCatMarquee: Bool = KuroCatBridge.shared.showsKeyboardMarquee
 
     var body: some View {
         TabView {
@@ -525,6 +530,47 @@ struct SettingsView: View {
                         Text(materialScrollSpeed == 0 ? "静止" : "\(Int(materialScrollSpeed)) px/s")
                             .monospacedDigit()
                             .frame(width: 64, alignment: .trailing)
+                    }
+                }
+            }
+
+            if state.currentSet == .kuroCat {
+                Section("打字小黑猫 (KuroCat) 伴侣设置") {
+                    Picker("猫咪毛色", selection: $kuroCatCoat) {
+                        ForEach(KuroCatBridge.coatOptions, id: \.self) { opt in
+                            Text(opt).tag(opt)
+                        }
+                    }
+                    .onChange(of: kuroCatCoat) { _, newVal in
+                        KuroCatBridge.shared.coatThemeRaw = newVal
+                        kuroCatEye = KuroCatBridge.shared.eyeThemeRaw
+                    }
+
+                    Picker("瞳孔颜色", selection: $kuroCatEye) {
+                        ForEach(KuroCatBridge.eyeOptions, id: \.self) { opt in
+                            Text(opt).tag(opt)
+                        }
+                    }
+                    .onChange(of: kuroCatEye) { _, newVal in
+                        KuroCatBridge.shared.eyeThemeRaw = newVal
+                    }
+
+                    Picker("机械键盘主题", selection: $kuroCatKeyboard) {
+                        ForEach(KuroCatBridge.keyboardOptions, id: \.self) { opt in
+                            Text(opt).tag(opt)
+                        }
+                    }
+                    .onChange(of: kuroCatKeyboard) { _, newVal in
+                        KuroCatBridge.shared.keyboardThemeRaw = newVal
+                    }
+
+                    Toggle("开启键盘 RGB 跑马灯", isOn: $kuroCatMarquee)
+                        .onChange(of: kuroCatMarquee) { _, newVal in
+                            KuroCatBridge.shared.showsKeyboardMarquee = newVal
+                        }
+
+                    Button("请求全局键盘「输入监控」权限…") {
+                        KuroCatBridge.shared.requestPermissionPrompt()
                     }
                 }
             }

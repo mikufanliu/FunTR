@@ -23,11 +23,29 @@ let package = Package(
                 .linkedFramework("Foundation"),
             ]
         ),
+        .target(
+            name: "KuroCatCore",
+            path: "Sources/KuroCatCore",
+            exclude: ["LICENSE"],
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+            ],
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("IOKit"),
+                .linkedFramework("ApplicationServices"),
+                .linkedFramework("Carbon"),
+                .linkedFramework("GameController"),
+            ]
+        ),
         .executableTarget(
             name: "FunTR",
             dependencies: [
                 "CLibUSB",
                 "CThermalSensor",
+                "KuroCatCore",
             ],
             // The sources keep their original directory name; only the product is
             // renamed, so the rebrand costs no file moves.

@@ -22,6 +22,7 @@
 
 菜单栏与设置面板按三大主题分组折叠收纳，避免平铺过长：
 - `🖥️ 系统监控 (System Monitor)`
+- `🐈‍⬛ 桌面伴侣 (1 场景)` — `打字小黑猫 (KuroCat)`：集成 `KuroCatCore`（MIT），实时镜像硬件键鼠敲击、2.5D 眼球追光标、狩猎大眼、密码捂眼与今日 KPM 统计
 - `🕹️ AI 游戏厅 (3 场景)` — 支持组内定时轮播或「每喷发 N 次自动切换下一台街机」，开机播放赛博霓虹街机 POST 自检启动动画
 - `◆ 明日方舟展馆 (8 场景)` — 支持组内定时轮播或「播完 N 个展示单元自动切换下一馆」，开机播放罗德岛 PRTS 神经连接启动动画；其中时装橱窗支持独立背景切换频率与背景池多选，唱片机/领袖/家具均支持各自的展品池多选
 
@@ -32,6 +33,7 @@
 | 枚举名 (`DisplaySet`) | 中文名称 | `--agent-view` 参数 | 渲染器与资源文件 | 核心机制说明 |
 |---|---|---|---|---|
 | `.systemMonitor` | `System Monitor` | `system` | `MonitorRenderer.swift` + `SkadiAsset.swift` | 经典三栏仪表盘：`OPERATOR (斯卡蒂 Spine 动作人偶)` \| `AI AGENTS 控制塔` \| `STATUS (时钟/农历/网络/温度)` |
+| `.kuroCat` | `打字小黑猫` | `kurocat` | `KuroCatStageRenderer.swift` + `Sources/KuroCatCore/` | 实时硬件键鼠镜像 2.5D 打字小黑猫（MIT `KuroCatCore`）、实时 KPM/今日击键走势、正在播放联动与 AI Agents 状态 |
 | `.arcadeRoulette` | `街机水果机` | `roulette` | `ArcadeRouletteRenderer.swift` + `ComicSlotAsset.swift` | 24 格环状跑马灯街机盘 + 中央双联数码管与筹码倍率 |
 | `.coinPusher` | `黄金推币机` | `pusher` | `CoinPusherRenderer.swift` + `CoinPusherAsset.swift` | 重型黄铜物理推币机，工具调用投币、钉阵弹跳、往复推板与金币瀑布掉落 |
 | `.oceanFishing` | `深海捕鱼机` | `fishing` | `OceanFishingRenderer.swift` + `OceanFishingAsset.swift` | 双联重型电磁炮台 + 多层深海鱼群（含黄金巨鲸 BOSS）+ 锁定激光与爆金 |

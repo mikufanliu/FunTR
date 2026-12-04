@@ -16,6 +16,7 @@ extension Notification.Name {
 
 enum DisplayGroup: String, CaseIterable, Identifiable, Sendable {
     case system = "系统监控"
+    case companion = "桌面伴侣"
     case arcade = "AI 游戏厅"
     case arknights = "明日方舟展馆"
 
@@ -24,6 +25,7 @@ enum DisplayGroup: String, CaseIterable, Identifiable, Sendable {
     var icon: String {
         switch self {
         case .system: "🖥️"
+        case .companion: "🐈‍⬛"
         case .arcade: "🕹️"
         case .arknights: "◆"
         }
@@ -32,7 +34,7 @@ enum DisplayGroup: String, CaseIterable, Identifiable, Sendable {
     var bootStyle: BootIntroRenderer.Style {
         switch self {
         case .arcade: .cyberArcade
-        case .system, .arknights: .prtsRhodes
+        case .system, .companion, .arknights: .prtsRhodes
         }
     }
 
@@ -51,6 +53,7 @@ enum AutoRotateMode: String, CaseIterable, Identifiable, Sendable {
 
 enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     case systemMonitor = "System Monitor"
+    case kuroCat = "打字小黑猫"
     case arcadeRoulette = "街机水果机"
     case coinPusher = "黄金推币机"
     case oceanFishing = "深海捕鱼机"
@@ -70,6 +73,8 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .systemMonitor:
             return .system
+        case .kuroCat:
+            return .companion
         case .arcadeRoulette, .coinPusher, .oceanFishing:
             return .arcade
         case .arknightsModules, .arknightsMedals, .arknightsRelics, .arknightsSkins,
@@ -80,6 +85,7 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     var commandName: String {
         switch self {
         case .systemMonitor: "system"
+        case .kuroCat: "kurocat"
         case .arcadeRoulette: "roulette"
         case .coinPusher: "pusher"
         case .oceanFishing: "fishing"
@@ -678,7 +684,7 @@ final class DisplayEngine: @unchecked Sendable {
                 let jpeg: Data?
 
                 switch set {
-                case .systemMonitor, .arcadeRoulette,
+                case .systemMonitor, .kuroCat, .arcadeRoulette,
                      .coinPusher, .oceanFishing, .arknightsModules,
                      .arknightsMedals, .arknightsRelics, .arknightsSkins,
                      .arknightsMaterials, .arknightsMusic, .arknightsEnemies, .arknightsFurnitures:

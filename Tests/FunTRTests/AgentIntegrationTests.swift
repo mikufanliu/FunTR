@@ -117,7 +117,7 @@ final class AgentIntegrationTests: XCTestCase {
 
     func testPersistedDisplayMigrationAndCLISelection() {
         XCTAssertEqual(DisplaySet.allCases, [
-            .systemMonitor, .arcadeRoulette,
+            .systemMonitor, .kuroCat, .arcadeRoulette,
             .coinPusher, .oceanFishing, .arknightsModules,
             .arknightsMedals, .arknightsRelics, .arknightsSkins,
             .arknightsMaterials, .arknightsMusic, .arknightsEnemies, .arknightsFurnitures

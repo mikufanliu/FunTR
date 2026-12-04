@@ -15,6 +15,7 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
     private let collector = SystemMetricsCollector()
     private let agentCollector = AgentUsageCollector()
     private let arcadeRoulette = ArcadeRouletteRenderer()
+    private let kuroCatStage = KuroCatStageRenderer()
     private let coinPusher = CoinPusherRenderer()
     private let oceanFishing = OceanFishingRenderer()
     private let arknightsModules = ArknightsModuleRenderer()
@@ -532,6 +533,8 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
         stageScene.update(stageEntries, at: time, reducedMotion: reduced)
         if saver {
             renderScreensaver(ctx)
+        } else if set == .kuroCat {
+            kuroCatStage.draw(ctx, entries: stageEntries, time: time, demo: demoMode, reducedMotion: reduced)
         } else if set == .arcadeRoulette {
             arcadeRoulette.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else if set == .coinPusher {
