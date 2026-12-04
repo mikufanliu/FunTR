@@ -44,10 +44,12 @@ struct SettingsView: View {
     @State private var furnitureLayoutMode: ArknightsFurnitureRenderer.LayoutMode = ArknightsFurnitureRenderer.layoutMode
     @State private var furnitureScrollSpeed: Double = ArknightsFurnitureRenderer.scrollSpeedPtsPerSec
     @State private var enabledFurnitures: Set<String> = ArknightsFurnitureRenderer.enabledThemeIDs
+    @State private var kuroCatDeskTheme: KuroCatDeskTheme = KuroCatDeskTheme.current
     @State private var kuroCatCoat: String = KuroCatBridge.shared.coatThemeRaw
     @State private var kuroCatEye: String = KuroCatBridge.shared.eyeThemeRaw
     @State private var kuroCatKeyboard: String = KuroCatBridge.shared.keyboardThemeRaw
     @State private var kuroCatMarquee: Bool = KuroCatBridge.shared.showsKeyboardMarquee
+    @State private var kuroCatAutoHeadphones: Bool = KuroCatBridge.shared.autoHeadphonesOnMusic
 
     var body: some View {
         TabView {
@@ -536,6 +538,15 @@ struct SettingsView: View {
 
             if state.currentSet == .kuroCat {
                 Section("打字小黑猫 (KuroCat) 伴侣设置") {
+                    Picker("书桌主题", selection: $kuroCatDeskTheme) {
+                        ForEach(KuroCatDeskTheme.allCases) { theme in
+                            Text(theme.rawValue).tag(theme)
+                        }
+                    }
+                    .onChange(of: kuroCatDeskTheme) { _, newVal in
+                        KuroCatDeskTheme.current = newVal
+                    }
+
                     Picker("猫咪毛色", selection: $kuroCatCoat) {
                         ForEach(KuroCatBridge.coatOptions, id: \.self) { opt in
                             Text(opt).tag(opt)
@@ -567,6 +578,11 @@ struct SettingsView: View {
                     Toggle("开启键盘 RGB 跑马灯", isOn: $kuroCatMarquee)
                         .onChange(of: kuroCatMarquee) { _, newVal in
                             KuroCatBridge.shared.showsKeyboardMarquee = newVal
+                        }
+
+                    Toggle("播放音乐时小猫自动戴耳机摇摆", isOn: $kuroCatAutoHeadphones)
+                        .onChange(of: kuroCatAutoHeadphones) { _, newVal in
+                            KuroCatBridge.shared.autoHeadphonesOnMusic = newVal
                         }
 
                     Button("请求全局键盘「输入监控」权限…") {

@@ -438,10 +438,52 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         sysItem.representedObject = DisplaySet.systemMonitor.rawValue
         menu.addItem(sysItem)
 
-        let kuroCatItem = NSMenuItem(title: "🐈‍⬛ 打字小黑猫 (KuroCat)", action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
-        kuroCatItem.target = self
-        kuroCatItem.representedObject = DisplaySet.kuroCat.rawValue
-        menu.addItem(kuroCatItem)
+        // KuroCat Submenu (direct activate + desk theme + cat coat + keyboard)
+        let kuroCatMenu = NSMenu()
+        let kuroActivate = NSMenuItem(title: "切换到打字小黑猫", action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
+        kuroActivate.target = self
+        kuroActivate.representedObject = DisplaySet.kuroCat.rawValue
+        kuroCatMenu.addItem(kuroActivate)
+
+        kuroCatMenu.addItem(.separator())
+        let deskHeader = NSMenuItem(title: "书桌主题", action: nil, keyEquivalent: "")
+        deskHeader.isEnabled = false
+        kuroCatMenu.addItem(deskHeader)
+        for desk in KuroCatDeskTheme.allCases {
+            let dItem = NSMenuItem(title: desk.rawValue, action: #selector(selectKuroCatDeskTheme(_:)), keyEquivalent: "")
+            dItem.target = self
+            dItem.representedObject = "kuroDesk:\(desk.rawValue)"
+            kuroCatMenu.addItem(dItem)
+        }
+
+        kuroCatMenu.addItem(.separator())
+        let coatHeader = NSMenuItem(title: "猫咪品种", action: nil, keyEquivalent: "")
+        coatHeader.isEnabled = false
+        kuroCatMenu.addItem(coatHeader)
+        for coat in KuroCatBridge.coatOptions {
+            let cItem = NSMenuItem(title: coat, action: #selector(selectKuroCatCoat(_:)), keyEquivalent: "")
+            cItem.target = self
+            cItem.representedObject = "kuroCoat:\(coat)"
+            kuroCatMenu.addItem(cItem)
+        }
+
+        kuroCatMenu.addItem(.separator())
+        let kbdSub = NSMenu()
+        for kbd in KuroCatBridge.keyboardOptions {
+            let kItem = NSMenuItem(title: kbd, action: #selector(selectKuroCatKeyboard(_:)), keyEquivalent: "")
+            kItem.target = self
+            kItem.representedObject = "kuroKbd:\(kbd)"
+            kbdSub.addItem(kItem)
+        }
+        let kbdRoot = NSMenuItem(title: "键盘主题", action: nil, keyEquivalent: "")
+        kbdRoot.submenu = kbdSub
+        kuroCatMenu.addItem(kbdRoot)
+
+        let kuroCatRoot = NSMenuItem(title: "🐈‍⬛ 打字小黑猫 (KuroCat)", action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
+        kuroCatRoot.target = self
+        kuroCatRoot.representedObject = DisplaySet.kuroCat.rawValue
+        kuroCatRoot.submenu = kuroCatMenu
+        menu.addItem(kuroCatRoot)
 
         // Arcade Hall Submenu
         let arcadeMenu = NSMenu()
@@ -564,6 +606,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
                     item.state = appState.currentSet == .systemMonitor ? .on : .off
                 } else if tag == DisplaySet.kuroCat.rawValue {
                     item.state = appState.currentSet == .kuroCat ? .on : .off
+                    item.title = appState.currentSet == .kuroCat
+                        ? "🐈‍⬛ 打字小黑猫 · \(KuroCatDeskTheme.current.rawValue)"
+                        : "🐈‍⬛ 打字小黑猫 (KuroCat)"
                 } else if tag == "group:\(DisplayGroup.arcade.rawValue)" {
                     item.state = activeGroup == .arcade ? .on : .off
                     item.title = activeGroup == .arcade
@@ -586,10 +631,25 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
                     if pTag.hasPrefix("rotateMode:") {
                         let raw = String(pTag.dropFirst("rotateMode:".count))
                         pItem.state = raw == appState.autoRotateMode.rawValue ? .on : .off
+                    } else if pTag.hasPrefix("kuroDesk:") {
+                        let raw = String(pTag.dropFirst("kuroDesk:".count))
+                        pItem.state = raw == KuroCatDeskTheme.current.rawValue ? .on : .off
+                    } else if pTag.hasPrefix("kuroCoat:") {
+                        let raw = String(pTag.dropFirst("kuroCoat:".count))
+                        pItem.state = raw == KuroCatBridge.shared.coatThemeRaw ? .on : .off
                     } else if DisplaySet(rawValue: pTag) != nil {
                         pItem.state = pTag == appState.currentSet.rawValue ? .on : .off
                     } else if LCDColorProfile(rawValue: pTag) != nil {
                         pItem.state = pTag == appState.lcdColorProfile.rawValue ? .on : .off
+                    }
+                    if let nested = pItem.submenu {
+                        for nItem in nested.items {
+                            guard let nTag = nItem.representedObject as? String else { continue }
+                            if nTag.hasPrefix("kuroKbd:") {
+                                let raw = String(nTag.dropFirst("kuroKbd:".count))
+                                nItem.state = raw == KuroCatBridge.shared.keyboardThemeRaw ? .on : .off
+                            }
+                        }
                     }
                 }
             }
@@ -617,6 +677,40 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         guard let name = sender.representedObject as? String, let set = DisplaySet(rawValue: name) else { return }
         appState.currentSet = set
         appState.applySettings()
+        updateMenuItems()
+    }
+
+    @objc private func selectKuroCatDeskTheme(_ sender: NSMenuItem) {
+        guard let tag = sender.representedObject as? String,
+              tag.hasPrefix("kuroDesk:"),
+              let theme = KuroCatDeskTheme(rawValue: String(tag.dropFirst("kuroDesk:".count))) else { return }
+        KuroCatDeskTheme.current = theme
+        if appState.currentSet != .kuroCat {
+            appState.currentSet = .kuroCat
+            appState.applySettings()
+        }
+        updateMenuItems()
+    }
+
+    @objc private func selectKuroCatCoat(_ sender: NSMenuItem) {
+        guard let tag = sender.representedObject as? String,
+              tag.hasPrefix("kuroCoat:") else { return }
+        KuroCatBridge.shared.coatThemeRaw = String(tag.dropFirst("kuroCoat:".count))
+        if appState.currentSet != .kuroCat {
+            appState.currentSet = .kuroCat
+            appState.applySettings()
+        }
+        updateMenuItems()
+    }
+
+    @objc private func selectKuroCatKeyboard(_ sender: NSMenuItem) {
+        guard let tag = sender.representedObject as? String,
+              tag.hasPrefix("kuroKbd:") else { return }
+        KuroCatBridge.shared.keyboardThemeRaw = String(tag.dropFirst("kuroKbd:".count))
+        if appState.currentSet != .kuroCat {
+            appState.currentSet = .kuroCat
+            appState.applySettings()
+        }
         updateMenuItems()
     }
 

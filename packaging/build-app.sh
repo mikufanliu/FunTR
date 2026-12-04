@@ -141,9 +141,11 @@ fi
 
 if [[ -n "$SIGN_IDENTITY" ]]; then
     echo "==> signing with stable certificate: $SIGN_IDENTITY"
+    # Embedded dylibs only need ad-hoc signatures (TCC checks the main bundle's designated requirement),
+    # which avoids triggering redundant keychain prompts per dylib during local builds.
     for lib in "$APP/Contents/Frameworks/"*; do
         [[ -e "$lib" ]] || continue
-        codesign --force --timestamp=none --sign "$SIGN_IDENTITY" "$lib"
+        codesign --force --timestamp=none --sign - "$lib"
     done
     codesign --force --timestamp=none --sign "$SIGN_IDENTITY" --identifier "com.mikufanliu.FunTR" "$APP"
 else

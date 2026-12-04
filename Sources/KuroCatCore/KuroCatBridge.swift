@@ -138,12 +138,25 @@ public final class KuroCatBridge: @unchecked Sendable {
         set { CatSettings.shared.keyboardMarquee = newValue }
     }
 
+    public var autoHeadphonesOnMusic: Bool {
+        get { CatSettings.shared.autoHeadphonesOnMusic }
+        set { CatSettings.shared.autoHeadphonesOnMusic = newValue }
+    }
+
     /// Steps physics and draws the 360×320 KuroCat canvas into `ctx` inside `targetRect` (aspect-fit).
-    public func stepAndDraw(in ctx: CGContext, targetRect: CGRect, demo: Bool, reducedMotion: Bool) -> KuroCatSnapshot {
+    public func stepAndDraw(
+        in ctx: CGContext,
+        targetRect: CGRect,
+        demo: Bool,
+        reducedMotion: Bool,
+        isMusicPlaying: Bool = false
+    ) -> KuroCatSnapshot {
         startIfNeeded()
 
         lock.lock()
         defer { lock.unlock() }
+
+        physics.isMusicPlaying = isMusicPlaying
 
         let now = CACurrentMediaTime()
         let dt: CGFloat
