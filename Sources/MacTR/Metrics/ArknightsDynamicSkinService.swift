@@ -71,7 +71,14 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
     static let shared = ArknightsDynamicSkinService()
 
     private let lock = NSLock()
-    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private let ciContext: CIContext = {
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+        return CIContext(options: [
+            .useSoftwareRenderer: false,
+            .workingColorSpace: srgb,
+            .outputColorSpace: srgb
+        ])
+    }()
     private let cacheDir: URL
     private let catalogCacheURL: URL
 

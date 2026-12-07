@@ -101,10 +101,10 @@ enum JPEGEncoder {
             cachedKey = key
             let (gamma, contrast, rGain, gGain, bGain): (Double, Double, Double, Double, Double) = switch profile {
             case .rawSRGB:   (1.00, 1.00, 1.00, 1.00, 1.00)
-            case .macMatch:  (1.08, 1.06, 1.03, 1.00, 0.96)
-            case .warmRich:  (1.12, 1.10, 1.06, 1.01, 0.92)
-            case .coolClear: (1.06, 1.07, 0.96, 1.00, 1.05)
-            case .deepBlack: (1.18, 1.12, 1.02, 1.00, 0.97)
+            case .macMatch:  (1.14, 1.12, 1.03, 1.00, 0.95)
+            case .warmRich:  (1.18, 1.16, 1.06, 1.00, 0.90)
+            case .coolClear: (1.12, 1.10, 0.96, 1.00, 1.04)
+            case .deepBlack: (1.24, 1.18, 1.02, 1.00, 0.96)
             }
             for i in 0..<256 {
                 let norm = Double(i) / 255.0
