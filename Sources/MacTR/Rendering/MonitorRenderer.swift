@@ -254,41 +254,34 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
         log("[Metrics] Loop started on metricsQueue")
         var slowTick = 0
         while metricsActive(generation) {
-            // This loop is a single never-returning GCD work item, so its implicit
-            // autorelease pool is never drained. Everything autoreleased below —
-            // JSONSerialization's NSDictionary/CFString graphs, attributesOfItem
-            // dictionaries, FileHandle's NSData buffers — would otherwise accumulate
-            // for the life of this always-on app. The frame loop already drains per
-            // frame for the same reason. Sleep stays outside so the pool is empty
-            // while we idle.
-            autoreleasepool {
-                // Fast metrics every tick (0.5s): also poll AI Agent activity every tick
-                // so real tool calls & output feed the Coin Pusher / Fishing / Slots stages with <0.5s latency!
-                let cpu = collector.collectCPU()
-                let mem = collector.collectMemory()
-                let net = collector.collectNetwork()
-                let audio = AudioService.isPlaying()
-                let agents = agentCollector.collect()
-                pinService.refresh()
-                layoutService.refresh()
-                wallpapers.refresh()
-                lock.lock()
-                _cpu = cpu; _mem = mem; _net = net; _audioPlaying = audio; _agents = agents
-                lock.unlock()
+            // Only poll what the active DisplaySet actually consumes:
+            // - `.arcade` group (Roulette / Coin Pusher / Ocean Fishing) needs live AI Agent activity every 0.5s
+            // - Other groups (KuroCat / Arknights Gallery) only need lightweight pin & wallpaper checks every 2s
+            // System hardware collectors (CPU/Mem/Net/Temp/Sys) are no longer polled since System Monitor was removed.
+            let activeSet: DisplaySet
+            lock.lock()
+            activeSet = displaySet
+            lock.unlock()
+            let needsAgents = (activeSet.group == .arcade)
 
-                // Slow metrics every 4th tick (~2s)
-                slowTick += 1
-                if slowTick >= 4 {
-                    let temp = collector.collectTemperature()
-                    let sys = collector.collectSystem()
+            autoreleasepool {
+                if needsAgents {
+                    let agents = agentCollector.collect()
+                    pinService.refresh()
                     lock.lock()
-                    _temp = temp; _sys = sys
+                    _agents = agents
                     lock.unlock()
-                    slowTick = 0
+                } else {
+                    slowTick += 1
+                    if slowTick >= 4 {
+                        pinService.refresh()
+                        wallpapers.refresh()
+                        slowTick = 0
+                    }
                 }
             }
 
-            Thread.sleep(forTimeInterval: 0.5)
+            Thread.sleep(forTimeInterval: needsAgents ? 0.5 : 0.5)
         }
         log("[Metrics] Loop exited (metricsRunning=false)")
     }

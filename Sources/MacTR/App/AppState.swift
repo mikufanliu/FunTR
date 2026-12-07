@@ -645,8 +645,6 @@ final class DisplayEngine: @unchecked Sendable {
             evaluateAutoRotationIfNeeded()
             settingsLock.lock()
             let currentSet = self.currentSet
-            let brightness = self.brightness
-            let interval = self.interval
             let rotateDisplay = self.rotateDisplay
             settingsLock.unlock()
             // Adaptive frame rate. The dashboard now always has a moving sprite (the
