@@ -126,10 +126,15 @@ final class LyricsService: @unchecked Sendable {
             }
         }
 
-        // 2. Query LRCLIB (exact -> search)
-        var lrc = fetchFromLRCLIB(title: track.title, artist: track.artist, album: track.album, duration: track.duration)
+        // 2. Query QQ Music public LRC first (exact timing match for QQ Music playback!)
+        var lrc = fetchFromQQMusic(title: track.title, artist: track.artist)
 
-        // 3. Fallback to NetEase Cloud Music public search + lyric API
+        // 3. Fallback to LRCLIB (exact -> search)
+        if lrc == nil || Self.parseLRC(lrc!).isEmpty {
+            lrc = fetchFromLRCLIB(title: track.title, artist: track.artist, album: track.album, duration: track.duration)
+        }
+
+        // 4. Fallback to NetEase Cloud Music public search + lyric API
         if lrc == nil || Self.parseLRC(lrc!).isEmpty {
             lrc = fetchFromNetEase(title: track.title, artist: track.artist)
         }
@@ -151,6 +156,52 @@ final class LyricsService: @unchecked Sendable {
         lock.lock()
         cache[key] = state
         lock.unlock()
+    }
+
+    private func fetchFromQQMusic(title: String, artist: String) -> String? {
+        let cleanTitle = Self.cleanQueryToken(title)
+        let cleanArtist = Self.cleanArtistToken(artist)
+        let query = cleanArtist.isEmpty ? cleanTitle : "\(cleanTitle) \(cleanArtist)"
+
+        guard var searchComps = URLComponents(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp") else { return nil }
+        searchComps.queryItems = [
+            URLQueryItem(name: "w", value: query),
+            URLQueryItem(name: "format", value: "json"),
+            URLQueryItem(name: "n", value: "5"),
+        ]
+        guard let searchURL = searchComps.url,
+              let searchData = syncGET(url: searchURL, headers: [
+                  "Referer": "https://y.qq.com/",
+                  "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+              ]),
+              let root = try? JSONSerialization.jsonObject(with: searchData) as? [String: Any],
+              let dataObj = root["data"] as? [String: Any],
+              let songObj = dataObj["song"] as? [String: Any],
+              let list = songObj["list"] as? [[String: Any]] else {
+            return nil
+        }
+
+        // Prefer non-instrumental match whose title matches closely
+        let picked = list.first { item in
+            let name = (item["songname"] as? String ?? "").lowercased()
+            return !name.contains("instrumental") && !name.contains("伴奏")
+        } ?? list.first
+
+        guard let songmid = picked?["songmid"] as? String, !songmid.isEmpty,
+              let lrcURL = URL(string: "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=\(songmid)&format=json&nobase64=1"),
+              let lrcData = syncGET(url: lrcURL, headers: [
+                  "Referer": "https://y.qq.com/",
+                  "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+              ]),
+              let lrcRoot = try? JSONSerialization.jsonObject(with: lrcData) as? [String: Any],
+              let rawLrc = lrcRoot["lyric"] as? String,
+              !rawLrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return rawLrc
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&amp;", with: "&")
     }
 
     private func fetchFromLRCLIB(title: String, artist: String, album: String, duration: Double) -> String? {

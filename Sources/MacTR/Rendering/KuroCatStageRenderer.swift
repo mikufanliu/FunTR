@@ -50,9 +50,14 @@ final class KuroCatStageRenderer {
         // 1. Hand-drawn 2D Desk Theme Backdrop (1920 × 480)
         drawDeskBackdrop(ctx, theme: theme, time: time, isPlaying: isPlaying, reducedMotion: reducedMotion)
 
-        // 2. Physical Turntable Live Overlay (spinning album cover label + subtle tonearm glow + floating notes)
+        // 1b. Living Window Weather for Ghibli Cafe (cycles gently: light rain -> heavy rain -> clearing -> warm sunbeams!)
+        if theme == .ghibliCafe && !reducedMotion {
+            drawCafeWindowWeather(ctx, time: time)
+        }
+
+        // 2. Physical Turntable Live Overlay (spinning album cover label + cafe lid album & track plaque + floating notes)
         let coverImg = (hasLive ? live?.artwork : nil) ?? ArknightsMusicAsset.albums.first?.coverImage
-        drawTurntableLiveOverlay(ctx, theme: theme, cover: coverImg, isPlaying: isPlaying, time: time, reducedMotion: reducedMotion)
+        drawTurntableLiveOverlay(ctx, theme: theme, live: live, hasLive: hasLive, cover: coverImg, isPlaying: isPlaying, time: time, reducedMotion: reducedMotion)
 
         // 3. Tokyo Theme Physical Flip Clock Live Time
         if theme == .tokyoNeon {
@@ -79,8 +84,10 @@ final class KuroCatStageRenderer {
         // 5. Left Physical Desk Flip Calendar (sits on the desk left of the cat, zero floating HUD glass)
         drawPhysicalDeskCalendar(ctx, theme: theme, snap: snap, demo: demo)
 
-        // 6. Right Now Playing Banner & Subtle EQ (above/beside the physical turntable, no AI pills)
-        drawNowPlayingHUD(ctx, theme: theme, live: live, hasLive: hasLive, isPlaying: isPlaying, time: time, reducedMotion: reducedMotion)
+        // 6. Right Now Playing Banner (Tokyo only; Cafe puts cover + title/artist directly on the suitcase turntable lid!)
+        if theme == .tokyoNeon {
+            drawNowPlayingHUD(ctx, theme: theme, live: live, hasLive: hasLive, isPlaying: isPlaying, time: time, reducedMotion: reducedMotion)
+        }
 
         // 7. MV-style Top-Center Big Subtitle Lyrics (clean sky band above the cat, max readability)
         if hasLive, let lyrCtx = LyricsService.shared.currentContext(for: live) {
@@ -121,26 +128,159 @@ final class KuroCatStageRenderer {
         }
     }
 
+    // MARK: - 1b. Living Window Weather for Ghibli Cafe (Rain Intensity + Clearing Sunbeams)
+
+    private func drawCafeWindowWeather(_ ctx: CGContext, time: Double) {
+        // 120-second organic weather cycle:
+        //   0.00 .. 0.30 : light cozy drizzle
+        //   0.30 .. 0.55 : heavier rainstorm with faster diagonal streaks + subtle cool tint
+        //   0.55 .. 0.72 : rain easing, clouds parting
+        //   0.72 .. 1.00 : warm golden sunbeams streaming through the window + floating golden dust motes
+        let phase = (time.truncatingRemainder(dividingBy: 120.0)) / 120.0
+
+        let rainIntensity: CGFloat
+        let sunIntensity: CGFloat
+        if phase < 0.30 {
+            rainIntensity = 0.42
+            sunIntensity = 0.0
+        } else if phase < 0.55 {
+            let t = (phase - 0.30) / 0.25
+            rainIntensity = CGFloat(0.42 + 0.58 * sin(t * .pi))
+            sunIntensity = 0.0
+        } else if phase < 0.72 {
+            let t = (phase - 0.55) / 0.17
+            rainIntensity = CGFloat(0.42 * (1.0 - t))
+            sunIntensity = CGFloat(0.35 * t)
+        } else {
+            let t = (phase - 0.72) / 0.28
+            rainIntensity = 0.0
+            sunIntensity = CGFloat(0.35 + 0.65 * sin(min(1.0, t * 1.15) * .pi))
+        }
+
+        // Window glass area in the cafe background (between left mushroom lamp/wall and right wall)
+        let winRect = CGRect(x: 240, y: 0, width: 1210, height: 320)
+        let cs = CGColorSpaceCreateDeviceRGB()
+
+        ctx.saveGState()
+        ctx.clip(to: winRect)
+
+        // Subtle atmospheric mood wash over the outside greenery
+        if rainIntensity > 0.55 {
+            let coolAlpha = (rainIntensity - 0.55) * 0.28
+            ctx.setFillColor(CGColor(red: 0.08, green: 0.14, blue: 0.22, alpha: coolAlpha))
+            ctx.fill(winRect)
+        }
+
+        // Animated diagonal rain streaks scaled by rainIntensity
+        if rainIntensity > 0.04 {
+            let dropCount = Int(18 + rainIntensity * 54)
+            let speed = 340.0 + Double(rainIntensity) * 380.0
+            ctx.setLineCap(.round)
+            for i in 0..<dropCount {
+                let seed = Double(i) * 1.61803398875
+                let fracX = (seed * 7.31).truncatingRemainder(dividingBy: 1.0)
+                let fracY = ((seed * 3.97) + time * (speed / 420.0) * (0.82 + 0.36 * (seed.truncatingRemainder(dividingBy: 1.0)))).truncatingRemainder(dividingBy: 1.0)
+                let x = winRect.minX + CGFloat(fracX) * (winRect.width + 80) - 20
+                let y = winRect.minY + CGFloat(fracY) * (winRect.height + 60) - 30
+                let len = CGFloat(14.0 + rainIntensity * 22.0) * CGFloat(0.75 + 0.5 * ((seed * 11.3).truncatingRemainder(dividingBy: 1.0)))
+                let dx = -len * 0.20
+                let dy = len
+                let alpha = (0.14 + rainIntensity * 0.26) * CGFloat(0.6 + 0.4 * ((seed * 5.7).truncatingRemainder(dividingBy: 1.0)))
+                ctx.setStrokeColor(CGColor(red: 0.84, green: 0.92, blue: 0.98, alpha: alpha))
+                ctx.setLineWidth(rainIntensity > 0.65 ? 1.4 : 1.0)
+                ctx.move(to: CGPoint(x: x, y: y))
+                ctx.addLine(to: CGPoint(x: x + dx, y: y + dy))
+                ctx.strokePath()
+            }
+        }
+
+        // Golden clearing sunlight wash + diagonal volumetric sunbeams
+        if sunIntensity > 0.03 {
+            let topGlow = CGColor(red: 1.0, green: 0.88, blue: 0.54, alpha: sunIntensity * 0.26)
+            let botClear = CGColor(red: 1.0, green: 0.82, blue: 0.45, alpha: 0.0)
+            if let grad = CGGradient(colorsSpace: cs, colors: [topGlow, botClear] as CFArray, locations: [0.0, 1.0]) {
+                ctx.drawLinearGradient(grad, start: CGPoint(x: winRect.minX + 180, y: 0),
+                                       end: CGPoint(x: winRect.minX + 520, y: winRect.maxY), options: [])
+            }
+
+            // Soft diagonal volumetric rays
+            let rayXs: [CGFloat] = [340, 560, 820, 1080]
+            for (idx, rx) in rayXs.enumerated() {
+                let shimmer = CGFloat(0.75 + 0.25 * sin(time * 0.7 + Double(idx) * 1.4))
+                let rayAlpha = sunIntensity * 0.14 * shimmer
+                let rayW: CGFloat = (idx % 2 == 0) ? 95 : 64
+                ctx.saveGState()
+                let path = CGMutablePath()
+                path.move(to: CGPoint(x: rx, y: 0))
+                path.addLine(to: CGPoint(x: rx + rayW, y: 0))
+                path.addLine(to: CGPoint(x: rx + rayW + 170, y: winRect.maxY))
+                path.addLine(to: CGPoint(x: rx + 170, y: winRect.maxY))
+                path.closeSubpath()
+                ctx.addPath(path)
+                ctx.clip()
+                let rTop = CGColor(red: 1.0, green: 0.93, blue: 0.68, alpha: rayAlpha)
+                let rBot = CGColor(red: 1.0, green: 0.86, blue: 0.52, alpha: 0.0)
+                if let rGrad = CGGradient(colorsSpace: cs, colors: [rTop, rBot] as CFArray, locations: [0.0, 1.0]) {
+                    ctx.drawLinearGradient(rGrad, start: CGPoint(x: rx, y: 0),
+                                           end: CGPoint(x: rx + 170, y: winRect.maxY), options: [])
+                }
+                ctx.restoreGState()
+            }
+
+            // Floating sunlit dust motes drifting lazily in the sunbeams
+            for i in 0..<18 {
+                let s = Double(i) * 2.317
+                let mx = winRect.minX + CGFloat(((s * 0.37) + sin(time * 0.18 + s) * 0.04).truncatingRemainder(dividingBy: 1.0)) * winRect.width
+                let my = winRect.minY + 30 + CGFloat(((s * 0.61) + time * 0.015).truncatingRemainder(dividingBy: 1.0)) * (winRect.height - 50)
+                let tw = CGFloat(0.45 + 0.55 * sin(time * 1.6 + s * 3.0))
+                let rad = CGFloat(1.6 + (s.truncatingRemainder(dividingBy: 2.0)))
+                ctx.setFillColor(CGColor(red: 1.0, green: 0.94, blue: 0.72, alpha: sunIntensity * 0.55 * tw))
+                ctx.fillEllipse(in: CGRect(x: mx - rad, y: my - rad, width: rad * 2, height: rad * 2))
+            }
+        }
+
+        ctx.restoreGState()
+    }
+
     // MARK: - 2. Physical Turntable Live Overlay
 
     private func drawTurntableLiveOverlay(_ ctx: CGContext, theme: KuroCatDeskTheme,
+                                          live: NowPlayingTrack?, hasLive: Bool,
                                           cover: CGImage?, isPlaying: Bool,
                                           time: Double, reducedMotion: Bool) {
-        // 1) For Cafe suitcase turntable, display album cover neatly framed inside the open wooden lid
-        if theme == .ghibliCafe, let img = cover {
-            let lidFrame = CGRect(x: 1732, y: 112, width: 118, height: 112)
-            ctx.saveGState()
-            // Subtle shadow under sleeve leaning inside lid
-            fillRounded(ctx, lidFrame.offsetBy(dx: 3, dy: 4), radius: 6, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.28))
-            let clipPath = CGPath(roundedRect: lidFrame, cornerWidth: 6, cornerHeight: 6, transform: nil)
-            ctx.addPath(clipPath)
-            ctx.clip()
-            drawCGImage(ctx, img, in: lidFrame)
-            // Warm sunlit gloss over album sleeve so it blends into Ghibli lighting
-            ctx.setFillColor(CGColor(red: 1.0, green: 0.93, blue: 0.78, alpha: 0.08))
-            ctx.fill(lidFrame)
-            ctx.restoreGState()
-            strokeRounded(ctx, lidFrame, radius: 6, color: CGColor(red: 0.96, green: 0.88, blue: 0.72, alpha: 0.55), width: 1.4)
+        // 1) For Cafe suitcase turntable, display album cover + vintage track sleeve plaque right inside the open wooden lid
+        if theme == .ghibliCafe {
+            let lidInner = CGRect(x: 1682, y: 100, width: 222, height: 140)
+            let coverFrame = CGRect(x: 1736, y: 102, width: 112, height: 104)
+            if let img = cover {
+                ctx.saveGState()
+                fillRounded(ctx, coverFrame.offsetBy(dx: 3, dy: 4), radius: 6, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.30))
+                let clipPath = CGPath(roundedRect: coverFrame, cornerWidth: 6, cornerHeight: 6, transform: nil)
+                ctx.addPath(clipPath)
+                ctx.clip()
+                drawCGImage(ctx, img, in: coverFrame)
+                ctx.setFillColor(CGColor(red: 1.0, green: 0.93, blue: 0.78, alpha: 0.08))
+                ctx.fill(coverFrame)
+                ctx.restoreGState()
+                strokeRounded(ctx, coverFrame, radius: 6, color: CGColor(red: 0.96, green: 0.88, blue: 0.72, alpha: 0.58), width: 1.4)
+            }
+
+            // Vintage cream paper / brass label tucked neatly at the bottom of the suitcase lid
+            let plaqueRect = CGRect(x: lidInner.minX + 4, y: 208, width: lidInner.width - 8, height: 42)
+            fillRounded(ctx, plaqueRect, radius: 7, color: CGColor(red: 0.14, green: 0.09, blue: 0.06, alpha: 0.82))
+            strokeRounded(ctx, plaqueRect, radius: 7, color: CGColor(red: 0.96, green: 0.82, blue: 0.54, alpha: 0.48), width: 1.0)
+
+            let titleStr = hasLive ? live!.title : "等待播放…"
+            let artistStr = hasLive ? (live!.artist.isEmpty ? live!.album : live!.artist) : "黑胶待机中"
+            let titleF = NSFont.systemFont(ofSize: 13.5, weight: .heavy)
+            let artistF = NSFont.systemFont(ofSize: 10.5, weight: .medium)
+            let maxW = plaqueRect.width - 14
+            Draw.centeredText(ctx, ArknightsMusicRenderer.truncate(titleStr, maxWidth: maxW, font: titleF),
+                              cx: Int(plaqueRect.midX), y: Int(plaqueRect.minY + 4), font: titleF,
+                              color: CGColor(red: 0.99, green: 0.96, blue: 0.90, alpha: 0.98))
+            Draw.centeredText(ctx, ArknightsMusicRenderer.truncate(artistStr, maxWidth: maxW, font: artistF),
+                              cx: Int(plaqueRect.midX), y: Int(plaqueRect.minY + 23), font: artistF,
+                              color: CGColor(red: 0.96, green: 0.82, blue: 0.56, alpha: 0.86))
         }
 
         // 2) Spinning elliptical album label + subtle rotating vinyl highlight on the turntable platter
@@ -266,104 +406,153 @@ final class KuroCatStageRenderer {
         let weekday = df.string(from: now)
         let lunarShort = Self.lunarDateString(now)
 
-        // Placed naturally on the left desk surface (right of bookshelf, left of cat)
-        let calW: CGFloat = 248
-        let calH: CGFloat = 240
-        let calX: CGFloat = isTokyo ? 286 : 276
-        let calY: CGFloat = isTokyo ? 218 : 214
-        let calRect = CGRect(x: calX, y: calY, width: calW, height: calH)
+        if isTokyo {
+            // Tokyo Neon theme: transparent acrylic flip calendar angled toward the center cat
+            let calW: CGFloat = 248
+            let calH: CGFloat = 240
+            let calX: CGFloat = 286
+            let calY: CGFloat = 218
+            let calRect = CGRect(x: calX, y: calY, width: calW, height: calH)
 
-        // 1. Soft grounded contact shadow + subtle cyan/warm desk reflection under the acrylic base
-        ctx.saveGState()
-        let cs = CGColorSpaceCreateDeviceRGB()
-        let shadowRect = CGRect(x: calX + 4, y: calRect.maxY - 26, width: calW - 10, height: 34)
-        let shCol = CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.65)
-        let shClear = CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0)
-        if let grad = CGGradient(colorsSpace: cs, colors: [shCol, shClear] as CFArray, locations: [0.0, 1.0]) {
+            // 1. Soft grounded contact shadow + subtle cyan desk reflection under the acrylic base
             ctx.saveGState()
-            ctx.translateBy(x: shadowRect.midX, y: shadowRect.midY)
-            ctx.scaleBy(x: 1.0, y: 0.25)
-            ctx.drawRadialGradient(grad, startCenter: .zero, startRadius: 12,
-                                   endCenter: .zero, endRadius: shadowRect.width * 0.56, options: [])
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let shadowRect = CGRect(x: calX + 4, y: calRect.maxY - 26, width: calW - 10, height: 34)
+            let shCol = CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.65)
+            let shClear = CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0)
+            if let grad = CGGradient(colorsSpace: cs, colors: [shCol, shClear] as CFArray, locations: [0.0, 1.0]) {
+                ctx.saveGState()
+                ctx.translateBy(x: shadowRect.midX, y: shadowRect.midY)
+                ctx.scaleBy(x: 1.0, y: 0.25)
+                ctx.drawRadialGradient(grad, startCenter: .zero, startRadius: 12,
+                                       endCenter: .zero, endRadius: shadowRect.width * 0.56, options: [])
+                ctx.restoreGState()
+            }
+            let glowCol = CGColor(red: 0.28, green: 0.90, blue: 0.98, alpha: 0.22)
+            if let gGrad = CGGradient(colorsSpace: cs, colors: [glowCol, shClear] as CFArray, locations: [0.0, 1.0]) {
+                ctx.saveGState()
+                ctx.translateBy(x: calRect.midX - 6, y: calRect.maxY - 12)
+                ctx.scaleBy(x: 1.0, y: 0.20)
+                ctx.drawRadialGradient(gGrad, startCenter: .zero, startRadius: 8,
+                                       endCenter: .zero, endRadius: calW * 0.58, options: [])
+                ctx.restoreGState()
+            }
             ctx.restoreGState()
-        }
-        let glowCol = isTokyo
-            ? CGColor(red: 0.28, green: 0.90, blue: 0.98, alpha: 0.22)
-            : CGColor(red: 1.0, green: 0.80, blue: 0.44, alpha: 0.20)
-        if let gGrad = CGGradient(colorsSpace: cs, colors: [glowCol, shClear] as CFArray, locations: [0.0, 1.0]) {
+
+            if let calImg = KuroCatCalendarAsset.acrylicCalendar {
+                drawCGImage(ctx, calImg, in: calRect)
+            }
+
+            // Perspective-aligned typography on the right-facing matte-charcoal plate
+            let faceCX = calX + calW * 0.555
+            let faceCY = calY + calH * 0.505
+            let faceW = calW * 0.60
+
             ctx.saveGState()
-            ctx.translateBy(x: calRect.midX - 6, y: calRect.maxY - 12)
-            ctx.scaleBy(x: 1.0, y: 0.20)
-            ctx.drawRadialGradient(gGrad, startCenter: .zero, startRadius: 8,
-                                   endCenter: .zero, endRadius: calW * 0.58, options: [])
+            ctx.translateBy(x: faceCX, y: faceCY)
+            let persp = CGAffineTransform(a: 0.96, b: -0.115, c: 0.095, d: 0.96, tx: 0, ty: 0)
+            ctx.concatenate(persp)
+
+            let accentCol = CGColor(red: 0.44, green: 0.94, blue: 1.0, alpha: 0.96)
+            let brightWhite = CGColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 0.96)
+            let softMuted = CGColor(red: 0.76, green: 0.82, blue: 0.88, alpha: 0.84)
+
+            Draw.centeredText(ctx, "\(year) · \(month)月", cx: 0, y: -56,
+                              font: .systemFont(ofSize: 14.0, weight: .bold), color: accentCol)
+            Draw.centeredText(ctx, "\(day)", cx: 0, y: -42,
+                              font: .monospacedDigitSystemFont(ofSize: 64.0, weight: .heavy), color: brightWhite)
+            ctx.setFillColor(CGColor(red: 0.03, green: 0.04, blue: 0.06, alpha: 0.45))
+            ctx.fill(CGRect(x: -faceW * 0.46, y: -4, width: faceW * 0.92, height: 1.5))
+            Draw.centeredText(ctx, weekday, cx: 0, y: 28,
+                              font: .systemFont(ofSize: 16.0, weight: .bold), color: accentCol)
+            let lunarFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+            Draw.centeredText(ctx, ArknightsMusicRenderer.truncate(lunarShort, maxWidth: faceW, font: lunarFont),
+                              cx: 0, y: 50, font: lunarFont, color: softMuted)
             ctx.restoreGState()
-        }
-        ctx.restoreGState()
 
-        // 2. High-detail gpt-image-2 Acrylic Glass Desk Calendar Prop
-        if let calImg = KuroCatCalendarAsset.acrylicCalendar {
-            drawCGImage(ctx, calImg, in: calRect)
-        }
+            if snap.needsPermission && !demo {
+                let warnRect = CGRect(x: calX + 16, y: calY - 26, width: calW - 32, height: 22)
+                fillRounded(ctx, warnRect, radius: 6, color: CGColor(red: 0.85, green: 0.26, blue: 0.22, alpha: 0.85))
+                Draw.centeredText(ctx, "输入监控需勾选 FunTR", cx: Int(warnRect.midX), y: Int(warnRect.minY + 4),
+                                  font: .systemFont(ofSize: 11.0, weight: .bold),
+                                  color: CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            }
+        } else {
+            // Ghibli Rainy Cafe theme: vintage walnut wood + brass Clock & Calendar combo facing the center cat
+            let calH: CGFloat = 286
+            let calW: CGFloat = 236
+            let calX: CGFloat = 278
+            let calY: CGFloat = 174
+            let calRect = CGRect(x: calX, y: calY, width: calW, height: calH)
 
-        // 3. Perspective-aligned Typography rendered directly onto the angled matte-charcoal face plate
-        // Front plate sits in the left ~72% of the acrylic asset, slightly tilted clockwise & sheared to match 3/4 view
-        let faceCX = calX + calW * 0.445
-        let faceCY = calY + calH * 0.505
-        let faceW = calW * 0.60
+            // Soft grounded warm shadow on the wooden cafe table
+            ctx.saveGState()
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let shadowRect = CGRect(x: calX - 10, y: calRect.maxY - 24, width: calW + 20, height: 34)
+            let shCol = CGColor(red: 0.08, green: 0.04, blue: 0.02, alpha: 0.62)
+            let shClear = CGColor(red: 0.08, green: 0.04, blue: 0.02, alpha: 0.0)
+            if let grad = CGGradient(colorsSpace: cs, colors: [shCol, shClear] as CFArray, locations: [0.0, 1.0]) {
+                ctx.saveGState()
+                ctx.translateBy(x: shadowRect.midX, y: shadowRect.midY)
+                ctx.scaleBy(x: 1.0, y: 0.26)
+                ctx.drawRadialGradient(grad, startCenter: .zero, startRadius: 12,
+                                       endCenter: .zero, endRadius: shadowRect.width * 0.56, options: [])
+                ctx.restoreGState()
+            }
+            ctx.restoreGState()
 
-        ctx.saveGState()
-        ctx.translateBy(x: faceCX, y: faceCY)
-        // Match the 3/4 desk perspective tilt (gentle clockwise slope + slight vertical shear)
-        let persp = CGAffineTransform(a: 0.96, b: 0.115, c: -0.095, d: 0.96, tx: 0, ty: 0)
-        ctx.concatenate(persp)
+            if let cafeImg = KuroCatCalendarAsset.cafeClockCalendar {
+                drawCGImage(ctx, cafeImg, in: calRect)
+            }
 
-        let accentCol = isTokyo
-            ? CGColor(red: 0.44, green: 0.94, blue: 1.0, alpha: 0.96)
-            : CGColor(red: 1.0, green: 0.84, blue: 0.50, alpha: 0.96)
-        let brightWhite = CGColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 0.96)
-        let softMuted = CGColor(red: 0.76, green: 0.82, blue: 0.88, alpha: 0.84)
-
-        // Top-left / centered month header just below the twin metallic hinges
-        let headerStr = "\(year) · \(month)月"
-        Draw.centeredText(ctx, headerStr, cx: 0, y: -56,
-                          font: .systemFont(ofSize: 14.0, weight: .bold), color: accentCol)
-
-        // Crisp giant Day number (matches the flip clock's bold mechanical digit aesthetic)
-        Draw.centeredText(ctx, "\(day)", cx: 0, y: -42,
-                          font: .monospacedDigitSystemFont(ofSize: 64.0, weight: .heavy), color: brightWhite)
-
-        // Subtle horizontal split-flap seam across the middle of the day plate
-        ctx.setFillColor(CGColor(red: 0.03, green: 0.04, blue: 0.06, alpha: 0.45))
-        ctx.fill(CGRect(x: -faceW * 0.46, y: -4, width: faceW * 0.92, height: 1.5))
-
-        // Weekday
-        Draw.centeredText(ctx, weekday, cx: 0, y: 28,
-                          font: .systemFont(ofSize: 16.0, weight: .bold), color: accentCol)
-
-        // Lunar calendar line
-        let lunarFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-        Draw.centeredText(ctx, ArknightsMusicRenderer.truncate(lunarShort, maxWidth: faceW, font: lunarFont),
-                          cx: 0, y: 50, font: lunarFont, color: softMuted)
-        ctx.restoreGState()
-
-        // For Cafe theme (no physical flip clock on shelf), tuck a compact warm digital clock badge above
-        if !isTokyo {
+            // 1) Top recessed espresso flip-clock display (`HH:mm`) centered inside the wooden bezel
             let tf = DateFormatter()
             tf.dateFormat = "HH:mm"
-            let clockPill = CGRect(x: calX + 48, y: calY - 38, width: 124, height: 30)
-            fillRounded(ctx, clockPill, radius: 9, color: CGColor(red: 0.16, green: 0.11, blue: 0.08, alpha: 0.78))
-            strokeRounded(ctx, clockPill, radius: 9, color: CGColor(red: 0.98, green: 0.84, blue: 0.56, alpha: 0.45), width: 1.0)
-            Draw.centeredText(ctx, tf.string(from: now), cx: Int(clockPill.midX), y: Int(clockPill.minY + 3),
-                              font: .monospacedDigitSystemFont(ofSize: 19.0, weight: .heavy),
-                              color: CGColor(red: 0.99, green: 0.96, blue: 0.90, alpha: 1.0))
-        }
+            let clockCX = calX + calW * 0.555
+            let clockCY = calY + calH * 0.260
+            ctx.saveGState()
+            ctx.translateBy(x: clockCX, y: clockCY)
+            let clockPersp = CGAffineTransform(a: 0.94, b: 0.055, c: -0.02, d: 0.96, tx: 0, ty: 0)
+            ctx.concatenate(clockPersp)
+            Draw.centeredText(ctx, tf.string(from: now), cx: 0, y: -17,
+                              font: .monospacedDigitSystemFont(ofSize: 29.0, weight: .heavy),
+                              color: CGColor(red: 0.99, green: 0.94, blue: 0.84, alpha: 0.96))
+            // Subtle split-flap horizontal seam
+            ctx.setFillColor(CGColor(red: 0.06, green: 0.04, blue: 0.03, alpha: 0.55))
+            ctx.fill(CGRect(x: -48, y: 0, width: 96, height: 1.4))
+            ctx.restoreGState()
 
-        if snap.needsPermission && !demo {
-            let warnRect = CGRect(x: calX + 16, y: calY - 26, width: calW - 32, height: 22)
-            fillRounded(ctx, warnRect, radius: 6, color: CGColor(red: 0.85, green: 0.26, blue: 0.22, alpha: 0.85))
-            Draw.centeredText(ctx, "输入监控需勾选 FunTR", cx: Int(warnRect.midX), y: Int(warnRect.minY + 4),
-                              font: .systemFont(ofSize: 11.0, weight: .bold),
-                              color: CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            // 2) Bottom ivory-cream paper tear-off calendar centered on the tilted paper
+            let pageCX = calX + calW * 0.580
+            let pageCY = calY + calH * 0.675
+            let pageW = calW * 0.52
+            ctx.saveGState()
+            ctx.translateBy(x: pageCX, y: pageCY)
+            let pagePersp = CGAffineTransform(a: 0.92, b: 0.055, c: -0.04, d: 0.95, tx: 0, ty: 0)
+            ctx.concatenate(pagePersp)
+
+            let espressoInk = CGColor(red: 0.20, green: 0.13, blue: 0.09, alpha: 0.96)
+            let terracottaInk = CGColor(red: 0.68, green: 0.24, blue: 0.16, alpha: 0.96)
+            let warmMuted = CGColor(red: 0.38, green: 0.29, blue: 0.22, alpha: 0.90)
+
+            Draw.centeredText(ctx, "\(year) · \(month)月", cx: 0, y: -50,
+                              font: .systemFont(ofSize: 12.5, weight: .bold), color: terracottaInk)
+            Draw.centeredText(ctx, "\(day)", cx: 0, y: -38,
+                              font: .monospacedDigitSystemFont(ofSize: 54.0, weight: .black), color: espressoInk)
+            Draw.centeredText(ctx, weekday, cx: 0, y: 22,
+                              font: .systemFont(ofSize: 15.0, weight: .heavy), color: terracottaInk)
+            let lunarFont = NSFont.systemFont(ofSize: 10.5, weight: .bold)
+            Draw.centeredText(ctx, ArknightsMusicRenderer.truncate(lunarShort, maxWidth: pageW, font: lunarFont),
+                              cx: 0, y: 42, font: lunarFont, color: warmMuted)
+            ctx.restoreGState()
+
+            if snap.needsPermission && !demo {
+                let warnRect = CGRect(x: calX + 12, y: calY - 24, width: calW - 24, height: 22)
+                fillRounded(ctx, warnRect, radius: 6, color: CGColor(red: 0.78, green: 0.24, blue: 0.18, alpha: 0.88))
+                Draw.centeredText(ctx, "输入监控需勾选 FunTR", cx: Int(warnRect.midX), y: Int(warnRect.minY + 4),
+                                  font: .systemFont(ofSize: 11.0, weight: .bold),
+                                  color: CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            }
         }
     }
 
@@ -446,9 +635,9 @@ final class KuroCatStageRenderer {
         Draw.text(ctx, ArknightsMusicRenderer.truncate(subStr, maxWidth: tw, font: subFont),
                   x: Int(tx), y: Int(card.minY + (isTokyo ? 72 : 68)), font: subFont, color: muted)
 
-        // Live EQ mini bars + progress bar
+        // Clean progress bar (no bouncing EQ bars per user preference)
         let barRect = isTokyo
-            ? CGRect(x: tx, y: card.maxY - 38, width: tw - 84, height: 6)
+            ? CGRect(x: tx, y: card.maxY - 38, width: tw, height: 6)
             : CGRect(x: padX, y: card.maxY - 46, width: card.width - 36, height: 6)
 
         fillRounded(ctx, barRect, radius: 3, color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.18))
@@ -470,36 +659,19 @@ final class KuroCatStageRenderer {
             Draw.text(ctx, fmt(elapsed), x: Int(barRect.minX), y: Int(barRect.maxY + 7), font: tf, color: muted)
             Draw.text(ctx, rightStr, x: Int(barRect.maxX - rw), y: Int(barRect.maxY + 7), font: tf, color: muted)
         }
-
-        // Animated mini audio spectrum bars
-        let eqCount = 8
-        let eqX = isTokyo ? (card.maxX - 84) : tx
-        let eqBaseY = isTokyo ? (card.maxY - 22) : (coverRect.maxY - 2)
-        for i in 0..<eqCount {
-            let h: CGFloat
-            if isPlaying && !reducedMotion {
-                let wave = 0.30 + 0.70 * abs(sin(time * (4.2 + Double(i) * 0.45) + Double(i) * 0.9))
-                h = CGFloat(wave) * 24.0
-            } else {
-                h = 4.0
-            }
-            let r = CGRect(x: eqX + CGFloat(i) * 8.0, y: eqBaseY - h, width: 4.5, height: h)
-            fillRounded(ctx, r, radius: 2, color: accent.copy(alpha: isPlaying ? 0.90 : 0.35)!)
-        }
     }
 
     // MARK: - 6. MV-Style Big Subtitle Lyrics (above center cat, high legibility on 9.16" LCD)
 
     private func drawSubtitleLyrics(_ ctx: CGContext, theme: KuroCatDeskTheme, context: LyricContext) {
         let isTokyo = (theme == .tokyoNeon)
-        // With the left HUD gone (calendar now sits on the desk below), lyrics have a huge unobstructed sky band!
-        // Centered above the cat (cx = 924), spanning up to 900px wide so long lyrics never fold/truncate.
+        // Wide unobstructed sky band above the center cat (Cafe has NO right floating HUD now, even wider!)
         let bandMinX: CGFloat = 310
-        let bandMaxX: CGFloat = isTokyo ? 1256 : 1224
+        let bandMaxX: CGFloat = isTokyo ? 1256 : 1620
         let maxBandW = bandMaxX - bandMinX
-        let cx: CGFloat = min(bandMaxX - 360, max(bandMinX + 360, 924))
+        let cx: CGFloat = isTokyo ? min(bandMaxX - 360, max(bandMinX + 360, 924)) : 960
         let halfCap = min(cx - bandMinX, bandMaxX - cx)
-        let bandW = min(maxBandW, halfCap * 2)
+        let bandW = min(maxBandW, min(960, halfCap * 2))
 
         // Auto-fit font size down smoothly so long lyrics display in full instead of truncating with "..."
         let maxTextW = bandW - 40
@@ -540,35 +712,21 @@ final class KuroCatStageRenderer {
         fillRounded(ctx, pillRect, radius: 14, color: pillBg)
         strokeRounded(ctx, pillRect, radius: 14, color: pillBorder, width: 1.0)
 
-        let unlitColor = CGColor(red: 0.92, green: 0.95, blue: 0.98, alpha: 0.42)
-        let litColor = isTokyo
-            ? CGColor(red: 0.42, green: 0.95, blue: 1.0, alpha: 1.0)
-            : CGColor(red: 1.0, green: 0.84, blue: 0.46, alpha: 1.0)
+        let mainColor = CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
         let nextColor = isTokyo
-            ? CGColor(red: 0.78, green: 0.88, blue: 0.96, alpha: 0.62)
-            : CGColor(red: 0.96, green: 0.88, blue: 0.76, alpha: 0.64)
+            ? CGColor(red: 0.72, green: 0.94, blue: 1.0, alpha: 0.76)
+            : CGColor(red: 1.0, green: 0.90, blue: 0.70, alpha: 0.78)
         let glowColor = isTokyo
-            ? CGColor(red: 0.22, green: 0.88, blue: 1.0, alpha: 0.55)
-            : CGColor(red: 1.0, green: 0.76, blue: 0.35, alpha: 0.48)
+            ? CGColor(red: 0.22, green: 0.88, blue: 1.0, alpha: 0.50)
+            : CGColor(red: 1.0, green: 0.76, blue: 0.35, alpha: 0.44)
 
         let curY = nextStr.isEmpty ? Int(pillRect.minY + (pillH - curSize) * 0.38) : Int(pillRect.minY + 10 + (30.0 - curSize) * 0.45)
-        let textStartX = cx - curW * 0.5
 
-        // Pass 1: Unsung base text (dimmed translucent white)
+        // Crisp full-line highlight synced to real LRC line timestamps (no fake linear word-sweep drift)
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.65))
-        Draw.centeredText(ctx, curStr, cx: Int(cx), y: curY, font: curFont, color: unlitColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 9, color: glowColor)
+        Draw.centeredText(ctx, curStr, cx: Int(cx), y: curY, font: curFont, color: mainColor)
         ctx.restoreGState()
-
-        // Pass 2: Progressive Karaoke Sweep (left-to-right clip fill synced to context.progress)
-        let sweepW = curW * CGFloat(max(0.0, min(1.0, context.progress)))
-        if sweepW > 0.5 {
-            ctx.saveGState()
-            ctx.clip(to: CGRect(x: textStartX - 6, y: pillRect.minY, width: sweepW + 6, height: pillRect.height))
-            ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 10, color: glowColor)
-            Draw.centeredText(ctx, curStr, cx: Int(cx), y: curY, font: curFont, color: litColor)
-            ctx.restoreGState()
-        }
 
         if !nextStr.isEmpty {
             ctx.saveGState()
