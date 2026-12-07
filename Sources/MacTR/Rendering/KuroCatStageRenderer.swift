@@ -269,7 +269,7 @@ final class KuroCatStageRenderer {
         if theme == .ghibliCafe {
             ctx.saveGState()
             ctx.translateBy(x: 1716, y: 112)
-            let lidPersp = CGAffineTransform(a: 0.98, b: 0.035, c: -0.145, d: 0.98, tx: 0, ty: 0)
+            let lidPersp = CGAffineTransform(a: 0.98, b: 0.028, c: -0.115, d: 0.98, tx: 0, ty: 0)
             ctx.concatenate(lidPersp)
 
             // Album sleeve on the left half of the lid (flat against the wood, no floating box)
@@ -539,14 +539,14 @@ final class KuroCatStageRenderer {
                 drawCGImage(ctx, cafeImg, in: calRect)
             }
 
-            // 1) Top recessed espresso flip-clock display (`HH:mm`) — centered inside recessed clock window
+            // 1) Top recessed espresso flip-clock display (`HH:mm`) — matches clock recess top/bottom slope (-0.095)
             let tf = DateFormatter()
             tf.dateFormat = "HH:mm"
             let clockCX = calX + calW * 0.575
             let clockCY = calY + calH * 0.205
             ctx.saveGState()
             ctx.translateBy(x: clockCX, y: clockCY)
-            let clockPersp = CGAffineTransform(a: 0.96, b: -0.040, c: 0.0, d: 0.96, tx: 0, ty: 0)
+            let clockPersp = CGAffineTransform(a: 0.96, b: -0.095, c: 0.0, d: 0.96, tx: 0, ty: 0)
             ctx.concatenate(clockPersp)
             Draw.centeredText(ctx, tf.string(from: now), cx: 0, y: -17,
                               font: .monospacedDigitSystemFont(ofSize: 27.0, weight: .heavy),
@@ -556,13 +556,13 @@ final class KuroCatStageRenderer {
             ctx.fill(CGRect(x: -42, y: -1, width: 84, height: 1.4))
             ctx.restoreGState()
 
-            // 2) Bottom ivory-cream paper tear-off calendar — centered on cream paper with paper shear (+0.185)
-            let pageCX = calX + calW * 0.615
+            // 2) Bottom ivory-cream paper tear-off calendar — exact paper edges: top/bot slope dy/dx = -0.175, left slope dx/dy = +0.19
+            let pageCX = calX + calW * 0.618
             let pageCY = calY + calH * 0.625
             let pageW = calW * 0.48
             ctx.saveGState()
             ctx.translateBy(x: pageCX, y: pageCY)
-            let pagePersp = CGAffineTransform(a: 0.94, b: -0.035, c: 0.185, d: 0.94, tx: 0, ty: 0)
+            let pagePersp = CGAffineTransform(a: 0.94, b: -0.175, c: 0.190, d: 0.94, tx: 0, ty: 0)
             ctx.concatenate(pagePersp)
 
             let espressoInk = CGColor(red: 0.20, green: 0.13, blue: 0.09, alpha: 0.96)
