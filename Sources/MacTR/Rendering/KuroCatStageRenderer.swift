@@ -259,20 +259,19 @@ final class KuroCatStageRenderer {
                                           live: NowPlayingTrack?, hasLive: Bool,
                                           cover: CGImage?, isPlaying: Bool,
                                           time: Double, reducedMotion: Bool) {
-        // 1) For Cafe suitcase turntable, place album cover (left) + title/artist (right) directly on the angled lid surface
-        // Measured lid plane from debug-cafe-lid-grid.png: top edge slopes UP-right (dy/dx ≈ -0.233), left edge leans slightly left (dx/dy ≈ -0.09)
+        // 1) For Cafe suitcase turntable, place album cover (left) + title/artist (right) flush with the wooden lid plane
+        // Measured from zoom-lid-v4.png: gentle UP-right slope (b = -0.092), left wooden rim leans DOWN-right (c = +0.075)
         if theme == .ghibliCafe {
             ctx.saveGState()
-            // Anchor at the inner-left of the open wooden lid (1702, 134) and align to the exact lid perspective
-            ctx.translateBy(x: 1702, y: 134)
-            let lidPersp = CGAffineTransform(a: 0.96, b: -0.228, c: -0.085, d: 0.96, tx: 0, ty: 0)
+            ctx.translateBy(x: 1704, y: 128)
+            let lidPersp = CGAffineTransform(a: 0.96, b: -0.092, c: 0.075, d: 0.96, tx: 0, ty: 0)
             ctx.concatenate(lidPersp)
 
             // Album sleeve on the left half of the lid (flat against the wood, no floating box)
-            let coverRect = CGRect(x: 4, y: 8, width: 88, height: 88)
+            let coverRect = CGRect(x: 2, y: 6, width: 78, height: 78)
             if let img = cover {
                 ctx.saveGState()
-                fillRounded(ctx, coverRect.offsetBy(dx: 2, dy: 3), radius: 5, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.30))
+                fillRounded(ctx, coverRect.offsetBy(dx: 2, dy: 3), radius: 5, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.28))
                 let clipPath = CGPath(roundedRect: coverRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
                 ctx.addPath(clipPath)
                 ctx.clip()
@@ -283,26 +282,26 @@ final class KuroCatStageRenderer {
                 strokeRounded(ctx, coverRect, radius: 5, color: CGColor(red: 0.96, green: 0.88, blue: 0.72, alpha: 0.55), width: 1.2)
             }
 
-            // Song title & artist painted directly on the wooden lid right next to the cover (zero floating panel!)
-            let tx: CGFloat = 102
-            let maxW: CGFloat = 114
+            // Song title & artist painted directly on the wooden lid right next to the cover (zero floating panel)
+            let tx: CGFloat = 90
+            let maxW: CGFloat = 124
             let titleStr = hasLive ? live!.title : "等待播放…"
             let artistStr = hasLive ? (live!.artist.isEmpty ? live!.album : live!.artist) : "黑胶待机中"
 
-            let titleF = NSFont.systemFont(ofSize: 16.0, weight: .heavy)
-            let artistF = NSFont.systemFont(ofSize: 12.0, weight: .semibold)
+            let titleF = NSFont.systemFont(ofSize: 15.5, weight: .heavy)
+            let artistF = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
             let inkShadow = CGColor(red: 0.06, green: 0.03, blue: 0.01, alpha: 0.82)
 
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 3, color: inkShadow)
             Draw.text(ctx, ArknightsMusicRenderer.truncate(titleStr, maxWidth: maxW, font: titleF),
-                      x: Int(tx), y: 24, font: titleF,
+                      x: Int(tx), y: 18, font: titleF,
                       color: CGColor(red: 0.99, green: 0.96, blue: 0.88, alpha: 0.96))
             Draw.text(ctx, ArknightsMusicRenderer.truncate(artistStr, maxWidth: maxW, font: artistF),
-                      x: Int(tx), y: 48, font: artistF,
+                      x: Int(tx), y: 42, font: artistF,
                       color: CGColor(red: 0.96, green: 0.84, blue: 0.58, alpha: 0.90))
             // Subtle progress hairline etched onto the lid below artist
-            let lineRect = CGRect(x: tx, y: 72, width: maxW - 8, height: 3.5)
+            let lineRect = CGRect(x: tx, y: 66, width: maxW - 10, height: 3.5)
             fillRounded(ctx, lineRect, radius: 1.8, color: CGColor(red: 1.0, green: 0.94, blue: 0.82, alpha: 0.22))
             if let t = live, hasLive, t.progress > 0.005 {
                 fillRounded(ctx, CGRect(x: lineRect.minX, y: lineRect.minY, width: max(4, lineRect.width * CGFloat(t.progress)), height: 3.5),
@@ -535,15 +534,14 @@ final class KuroCatStageRenderer {
                 drawCGImage(ctx, cafeImg, in: calRect)
             }
 
-            // 1) Top recessed espresso flip-clock display (`HH:mm`) measured from debug-cafe-cal-grid.png (280x340):
-            //    window center = (150/280, 85/340) = (0.536, 0.250), top slope dy/dx = +0.074, vertical sides (c = 0)
+            // 1) Top recessed espresso flip-clock display (`HH:mm`) — y-down coords: UP-right slope means NEGATIVE b (-0.060)
             let tf = DateFormatter()
             tf.dateFormat = "HH:mm"
-            let clockCX = calX + calW * 0.536
-            let clockCY = calY + calH * 0.250
+            let clockCX = calX + calW * 0.528
+            let clockCY = calY + calH * 0.252
             ctx.saveGState()
             ctx.translateBy(x: clockCX, y: clockCY)
-            let clockPersp = CGAffineTransform(a: 0.96, b: 0.074, c: 0.0, d: 0.96, tx: 0, ty: 0)
+            let clockPersp = CGAffineTransform(a: 0.96, b: -0.060, c: 0.0, d: 0.96, tx: 0, ty: 0)
             ctx.concatenate(clockPersp)
             Draw.centeredText(ctx, tf.string(from: now), cx: 0, y: -17,
                               font: .monospacedDigitSystemFont(ofSize: 28.0, weight: .heavy),
@@ -553,14 +551,13 @@ final class KuroCatStageRenderer {
             ctx.fill(CGRect(x: -44, y: 0, width: 88, height: 1.4))
             ctx.restoreGState()
 
-            // 2) Bottom ivory-cream paper tear-off calendar measured from debug-cafe-cal-grid.png (280x340):
-            //    paper center = (150/280, 226.5/340) = (0.536, 0.666), top slope b = +0.060, backward tilt shear c = -0.115
-            let pageCX = calX + calW * 0.536
+            // 2) Bottom ivory-cream paper tear-off calendar — y-down coords: UP-right top edge (b = -0.055), bottom extends right (+0.115)
+            let pageCX = calX + calW * 0.562
             let pageCY = calY + calH * 0.666
             let pageW = calW * 0.46
             ctx.saveGState()
             ctx.translateBy(x: pageCX, y: pageCY)
-            let pagePersp = CGAffineTransform(a: 0.95, b: 0.060, c: -0.115, d: 0.95, tx: 0, ty: 0)
+            let pagePersp = CGAffineTransform(a: 0.95, b: -0.055, c: 0.115, d: 0.95, tx: 0, ty: 0)
             ctx.concatenate(pagePersp)
 
             let espressoInk = CGColor(red: 0.20, green: 0.13, blue: 0.09, alpha: 0.96)
