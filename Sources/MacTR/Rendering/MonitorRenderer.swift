@@ -549,19 +549,22 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
             arknightsRelics.draw(ctx, time: time, reducedMotion: reduced)
         } else if set == .arknightsSkins {
             arknightsSkins.draw(ctx, time: time, reducedMotion: reduced)
-        } else if set == .arknightsMaterials {
-            arknightsMaterials.draw(ctx, time: time, reducedMotion: reduced)
-        } else if set == .arknightsMusic {
-            arknightsMusic.draw(ctx, time: time, reducedMotion: reduced)
-        } else if set == .arknightsEnemies {
-            arknightsEnemies.draw(ctx, time: time, reducedMotion: reduced)
-        } else if set == .arknightsFurnitures {
-            arknightsFurnitures.draw(ctx, time: time, reducedMotion: reduced)
-        } else if set.isAgent {
-            arcadeRoulette.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
         } else {
-            renderWidgets(ctx, cpu: cpu, mem: mem, temp: temp, sys: sys, net: net,
-                          agents: agents, audioPlaying: audioPlaying)
+            ArknightsDynamicSkinService.shared.stopPlayback()
+            if set == .arknightsMaterials {
+                arknightsMaterials.draw(ctx, time: time, reducedMotion: reduced)
+            } else if set == .arknightsMusic {
+                arknightsMusic.draw(ctx, time: time, reducedMotion: reduced)
+            } else if set == .arknightsEnemies {
+                arknightsEnemies.draw(ctx, time: time, reducedMotion: reduced)
+            } else if set == .arknightsFurnitures {
+                arknightsFurnitures.draw(ctx, time: time, reducedMotion: reduced)
+            } else if set.isAgent {
+                arcadeRoulette.draw(ctx, entries: stageEntries, scene: stageScene, demo: demoMode, reducedMotion: reduced)
+            } else {
+                renderWidgets(ctx, cpu: cpu, mem: mem, temp: temp, sys: sys, net: net,
+                              agents: agents, audioPlaying: audioPlaying)
+            }
         }
 
         // Scene-switch optical/cyber wipe & theme-adaptive startup animation overlay

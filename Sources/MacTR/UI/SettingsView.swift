@@ -24,6 +24,16 @@ struct SettingsView: View {
     @State private var relicTopicFilter: ArknightsRelicRenderer.TopicFilter = ArknightsRelicRenderer.topicFilter
     @State private var enabledRelics: Set<String> = ArknightsRelicRenderer.enabledRelicIDs
     @State private var relicScrollSpeed: Double = ArknightsRelicRenderer.scrollSpeedPtsPerSec
+    @State private var skinSourceMode: ArknightsSkinRenderer.SourceMode = ArknightsSkinRenderer.sourceMode
+    @State private var skinDisplayStyle: ArknightsSkinRenderer.DisplayStyle = ArknightsSkinRenderer.displayStyle
+    @State private var skinActionPolicy: ArknightsSkinRenderer.ActionPolicy = ArknightsSkinRenderer.actionPolicy
+    @State private var skinOfficialSwitchSec: Double = ArknightsSkinRenderer.officialSwitchIntervalSec
+    @State private var skinCinemaFocusY: Double = ArknightsSkinRenderer.cinemaVerticalFocus
+    @State private var skinShowHUD: Bool = ArknightsSkinRenderer.showMetadataHUD
+    @State private var skinPinnedOfficialCID: String = ArknightsSkinRenderer.pinnedOfficialCID
+    @State private var enabledOfficialCIDs: Set<String> = ArknightsSkinRenderer.enabledOfficialCIDs
+    @State private var officialCatalog: [ArknightsOfficialSkin] = ArknightsDynamicSkinService.shared.catalog
+    @State private var officialSearchText: String = ""
     @State private var skinLayoutMode: ArknightsSkinRenderer.LayoutMode = ArknightsSkinRenderer.layoutMode
     @State private var skinUIThemeId: String = ArknightsSkinRenderer.uiThemeId
     @State private var skinBgIntervalSec: Double = ArknightsSkinRenderer.backgroundSwitchIntervalSec
@@ -378,56 +388,133 @@ struct SettingsView: View {
 
 
             if state.currentSet == .arknightsSkins {
-                Section("方舟动态皮肤陈列馆设置 (背景池 / 切换频率 / 皮肤池)") {
-                    Picker("背景显示方式", selection: $skinUIThemeId) {
-                        Text("按背景池自动轮换 (\(enabledSkinUIThemes.count)/\(ArknightsSkinAsset.uiThemes.count)套)").tag("auto")
-                        ForEach(ArknightsSkinAsset.uiThemes) { theme in
-                            Text("固定：\(theme.name)").tag(theme.id)
+                Section("方舟动态皮肤展台设置 (官网动态集录 / 离线精灵表)") {
+                    Picker("素材来源", selection: $skinSourceMode) {
+                        ForEach(ArknightsSkinRenderer.SourceMode.allCases) { m in
+                            Text(m.rawValue).tag(m)
                         }
                     }
-                    .onChange(of: skinUIThemeId) { _, newVal in
-                        ArknightsSkinRenderer.uiThemeId = newVal
+                    .onChange(of: skinSourceMode) { _, newVal in
+                        ArknightsSkinRenderer.sourceMode = newVal
+                        if newVal == .officialDynamic {
+                            ArknightsDynamicSkinService.shared.ensureCatalogLoaded()
+                        }
                     }
 
-                    if skinUIThemeId == "auto" {
-                        Picker("背景切换频率", selection: $skinBgIntervalSec) {
-                            Text("随皮肤同步切换 (默认)").tag(0.0)
-                            Text("每 15 秒切换背景").tag(15.0)
-                            Text("每 30 秒切换背景").tag(30.0)
-                            Text("每 1 分钟切换背景").tag(60.0)
-                            Text("每 3 分钟切换背景").tag(180.0)
-                            Text("锁定不切换").tag(-1.0)
-                        }
-                        .onChange(of: skinBgIntervalSec) { _, newVal in
-                            ArknightsSkinRenderer.backgroundSwitchIntervalSec = newVal
-                        }
-
-                        DisclosureGroup("背景池选择 (\(enabledSkinUIThemes.count)/\(ArknightsSkinAsset.uiThemes.count))") {
-                            HStack {
-                                Button("全选背景") {
-                                    enabledSkinUIThemes = Set(ArknightsSkinAsset.uiThemes.map(\.id))
-                                    ArknightsSkinRenderer.enabledUIThemeIDs = enabledSkinUIThemes
-                                }
-                                Button("只留前 4 套") {
-                                    enabledSkinUIThemes = Set(ArknightsSkinAsset.uiThemes.prefix(4).map(\.id))
-                                    ArknightsSkinRenderer.enabledUIThemeIDs = enabledSkinUIThemes
-                                }
+                    if skinSourceMode == .officialDynamic {
+                        Picker("画幅模式", selection: $skinDisplayStyle) {
+                            ForEach(ArknightsSkinRenderer.DisplayStyle.allCases) { st in
+                                Text(st.rawValue).tag(st)
                             }
-                            .padding(.vertical, 2)
+                        }
+                        .onChange(of: skinDisplayStyle) { _, newVal in
+                            ArknightsSkinRenderer.displayStyle = newVal
+                        }
+
+                        Picker("动作策略", selection: $skinActionPolicy) {
+                            ForEach(ArknightsSkinRenderer.ActionPolicy.allCases) { ap in
+                                Text(ap.rawValue).tag(ap)
+                            }
+                        }
+                        .onChange(of: skinActionPolicy) { _, newVal in
+                            ArknightsSkinRenderer.actionPolicy = newVal
+                        }
+
+                        Picker("切皮间隔", selection: $skinOfficialSwitchSec) {
+                            Text("每 15 秒轮换").tag(15.0)
+                            Text("每 25 秒轮换 (默认)").tag(25.0)
+                            Text("每 45 秒轮换").tag(45.0)
+                            Text("每 90 秒轮换").tag(90.0)
+                            Text("每 3 分钟轮换").tag(180.0)
+                            Text("停在当前皮肤不自动切换").tag(-1.0)
+                        }
+                        .onChange(of: skinOfficialSwitchSec) { _, newVal in
+                            ArknightsSkinRenderer.officialSwitchIntervalSec = newVal
+                        }
+
+                        if skinDisplayStyle == .cinemaWide {
+                            HStack {
+                                Text("纵向裁切焦点")
+                                Slider(value: $skinCinemaFocusY, in: 0.0...1.0, step: 0.02)
+                                    .onChange(of: skinCinemaFocusY) { _, newVal in
+                                        ArknightsSkinRenderer.cinemaVerticalFocus = newVal
+                                    }
+                                Text("\(Int(skinCinemaFocusY * 100))%")
+                                    .monospacedDigit()
+                                    .frame(width: 48, alignment: .trailing)
+                            }
+                        }
+
+                        Toggle("显示 PRTS 干员与动作铭牌", isOn: $skinShowHUD)
+                            .onChange(of: skinShowHUD) { _, newVal in
+                                ArknightsSkinRenderer.showMetadataHUD = newVal
+                            }
+
+                        HStack {
+                            Text("官网集录：已同步 \(officialCatalog.count) 套")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("刷新官网目录") {
+                                ArknightsDynamicSkinService.shared.ensureCatalogLoaded(forceRefresh: true)
+                            }
+                            .controlSize(.small)
+                        }
+
+                        Picker("固定展示", selection: $skinPinnedOfficialCID) {
+                            Text("按勾选池自动轮播").tag("auto")
+                            ForEach(officialCatalog) { skin in
+                                Text("[\(skin.badgeLabel)] \(skin.displayTitle)").tag(skin.cid)
+                            }
+                        }
+                        .onChange(of: skinPinnedOfficialCID) { _, newVal in
+                            ArknightsSkinRenderer.pinnedOfficialCID = newVal
+                        }
+
+                        HStack {
+                            Button("全部 (\(officialCatalog.count))") {
+                                enabledOfficialCIDs = []
+                                ArknightsSkinRenderer.enabledOfficialCIDs = []
+                            }
+                            Button("只看动态时装") {
+                                enabledOfficialCIDs = Set(officialCatalog.filter(\.isCostume).map(\.cid))
+                                ArknightsSkinRenderer.enabledOfficialCIDs = enabledOfficialCIDs
+                            }
+                            Button("只看限定动态") {
+                                enabledOfficialCIDs = Set(officialCatalog.filter { !$0.isCostume }.map(\.cid))
+                                ArknightsSkinRenderer.enabledOfficialCIDs = enabledOfficialCIDs
+                            }
+                        }
+
+                        TextField("搜索干员或皮肤名…", text: $officialSearchText)
+                            .textFieldStyle(.roundedBorder)
+
+                        let filteredOfficial = officialSearchText.trimmingCharacters(in: .whitespaces).isEmpty
+                            ? officialCatalog
+                            : officialCatalog.filter {
+                                $0.displayTitle.localizedCaseInsensitiveContains(officialSearchText) ||
+                                $0.codename.localizedCaseInsensitiveContains(officialSearchText) ||
+                                $0.name.localizedCaseInsensitiveContains(officialSearchText)
+                            }
+
+                        ScrollView {
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
-                                ForEach(ArknightsSkinAsset.uiThemes) { theme in
+                                ForEach(filteredOfficial) { skin in
+                                    let isAllEnabled = enabledOfficialCIDs.isEmpty
                                     Toggle(isOn: Binding(
-                                        get: { enabledSkinUIThemes.contains(theme.id) },
+                                        get: { isAllEnabled || enabledOfficialCIDs.contains(skin.cid) },
                                         set: { isOn in
+                                            var next = isAllEnabled ? Set(officialCatalog.map(\.cid)) : enabledOfficialCIDs
                                             if isOn {
-                                                enabledSkinUIThemes.insert(theme.id)
-                                            } else if enabledSkinUIThemes.count > 1 {
-                                                enabledSkinUIThemes.remove(theme.id)
+                                                next.insert(skin.cid)
+                                            } else if next.count > 1 {
+                                                next.remove(skin.cid)
                                             }
-                                            ArknightsSkinRenderer.enabledUIThemeIDs = enabledSkinUIThemes
+                                            enabledOfficialCIDs = next
+                                            ArknightsSkinRenderer.enabledOfficialCIDs = next
                                         }
                                     )) {
-                                        Text(theme.name)
+                                        Text("[\(skin.isCostume ? "L2D" : "限定")] \(skin.displayTitle)")
                                             .font(.caption)
                                             .lineLimit(1)
                                     }
@@ -435,73 +522,139 @@ struct SettingsView: View {
                                 }
                             }
                         }
-                    }
+                        .frame(height: 160)
+                    } else {
+                        Picker("背景显示方式", selection: $skinUIThemeId) {
+                            Text("按背景池自动轮换 (\(enabledSkinUIThemes.count)/\(ArknightsSkinAsset.uiThemes.count)套)").tag("auto")
+                            ForEach(ArknightsSkinAsset.uiThemes) { theme in
+                                Text("固定：\(theme.name)").tag(theme.id)
+                            }
+                        }
+                        .onChange(of: skinUIThemeId) { _, newVal in
+                            ArknightsSkinRenderer.uiThemeId = newVal
+                        }
 
-                    Picker("橱窗版式", selection: $skinLayoutMode) {
-                        ForEach(ArknightsSkinRenderer.LayoutMode.allCases) { lm in
-                            Text(lm.rawValue).tag(lm)
-                        }
-                    }
-                    .onChange(of: skinLayoutMode) { _, newVal in
-                        ArknightsSkinRenderer.layoutMode = newVal
-                    }
-                    HStack {
-                        Text("立绘放大倍率")
-                        Slider(value: $skinCenterScale, in: 1.0...1.85, step: 0.05)
-                            .onChange(of: skinCenterScale) { _, newVal in
-                                ArknightsSkinRenderer.centerScaleMultiplier = newVal
+                        if skinUIThemeId == "auto" {
+                            Picker("背景切换频率", selection: $skinBgIntervalSec) {
+                                Text("随皮肤同步切换 (默认)").tag(0.0)
+                                Text("每 15 秒切换背景").tag(15.0)
+                                Text("每 30 秒切换背景").tag(30.0)
+                                Text("每 1 分钟切换背景").tag(60.0)
+                                Text("每 3 分钟切换背景").tag(180.0)
+                                Text("锁定不切换").tag(-1.0)
                             }
-                        Text(String(format: "%.2fx", skinCenterScale))
-                            .monospacedDigit()
-                            .frame(width: 64, alignment: .trailing)
-                    }
-                    HStack {
-                        Text("滚动速度")
-                        Slider(value: $skinScrollSpeed, in: 0...120, step: 6)
-                            .onChange(of: skinScrollSpeed) { _, newVal in
-                                ArknightsSkinRenderer.scrollSpeedPtsPerSec = newVal
+                            .onChange(of: skinBgIntervalSec) { _, newVal in
+                                ArknightsSkinRenderer.backgroundSwitchIntervalSec = newVal
                             }
-                        Text(skinScrollSpeed == 0 ? "静止" : "\(Int(skinScrollSpeed)) px/s")
-                            .monospacedDigit()
-                            .frame(width: 64, alignment: .trailing)
-                    }
-                    HStack {
-                        Button("全选 \(ArknightsSkinAsset.skins.count) 套") {
-                            enabledSkins = Set(ArknightsSkinAsset.skins.map(\.id))
-                            ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
-                        }
-                        Button("只看动态时装 (L2D)") {
-                            enabledSkins = Set(ArknightsSkinAsset.skins.filter { $0.dynType == "L2D" }.map(\.id))
-                            ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
-                        }
-                        Button("只看限定精二动态") {
-                            enabledSkins = Set(ArknightsSkinAsset.skins.filter { $0.dynType == "E2-DYN" }.map(\.id))
-                            ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
-                        }
-                    }
-                    ScrollView {
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
-                            ForEach(ArknightsSkinAsset.skins) { skin in
-                                Toggle(isOn: Binding(
-                                    get: { enabledSkins.contains(skin.id) },
-                                    set: { isOn in
-                                        if isOn {
-                                            enabledSkins.insert(skin.id)
-                                        } else if enabledSkins.count > 1 {
-                                            enabledSkins.remove(skin.id)
-                                        }
-                                        ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
+
+                            DisclosureGroup("背景池选择 (\(enabledSkinUIThemes.count)/\(ArknightsSkinAsset.uiThemes.count))") {
+                                HStack {
+                                    Button("全选背景") {
+                                        enabledSkinUIThemes = Set(ArknightsSkinAsset.uiThemes.map(\.id))
+                                        ArknightsSkinRenderer.enabledUIThemeIDs = enabledSkinUIThemes
                                     }
-                                )) {
-                                    Text("[\(skin.dynType)] \(skin.operatorName) · \(skin.skinName)")
-                                        .font(.caption)
-                                        .lineLimit(1)
+                                    Button("只留前 4 套") {
+                                        enabledSkinUIThemes = Set(ArknightsSkinAsset.uiThemes.prefix(4).map(\.id))
+                                        ArknightsSkinRenderer.enabledUIThemeIDs = enabledSkinUIThemes
+                                    }
                                 }
-                                .toggleStyle(.checkbox)
+                                .padding(.vertical, 2)
+                                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                                    ForEach(ArknightsSkinAsset.uiThemes) { theme in
+                                        Toggle(isOn: Binding(
+                                            get: { enabledSkinUIThemes.contains(theme.id) },
+                                            set: { isOn in
+                                                if isOn {
+                                                    enabledSkinUIThemes.insert(theme.id)
+                                                } else if enabledSkinUIThemes.count > 1 {
+                                                    enabledSkinUIThemes.remove(theme.id)
+                                                }
+                                                ArknightsSkinRenderer.enabledUIThemeIDs = enabledSkinUIThemes
+                                            }
+                                        )) {
+                                            Text(theme.name)
+                                                .font(.caption)
+                                                .lineLimit(1)
+                                        }
+                                        .toggleStyle(.checkbox)
+                                    }
+                                }
                             }
                         }
+
+                        Picker("橱窗版式", selection: $skinLayoutMode) {
+                            ForEach(ArknightsSkinRenderer.LayoutMode.allCases) { lm in
+                                Text(lm.rawValue).tag(lm)
+                            }
+                        }
+                        .onChange(of: skinLayoutMode) { _, newVal in
+                            ArknightsSkinRenderer.layoutMode = newVal
+                        }
+                        HStack {
+                            Text("立绘放大倍率")
+                            Slider(value: $skinCenterScale, in: 1.0...1.85, step: 0.05)
+                                .onChange(of: skinCenterScale) { _, newVal in
+                                    ArknightsSkinRenderer.centerScaleMultiplier = newVal
+                                }
+                            Text(String(format: "%.2fx", skinCenterScale))
+                                .monospacedDigit()
+                                .frame(width: 64, alignment: .trailing)
+                        }
+                        HStack {
+                            Text("滚动速度")
+                            Slider(value: $skinScrollSpeed, in: 0...120, step: 6)
+                                .onChange(of: skinScrollSpeed) { _, newVal in
+                                    ArknightsSkinRenderer.scrollSpeedPtsPerSec = newVal
+                                }
+                            Text(skinScrollSpeed == 0 ? "静止" : "\(Int(skinScrollSpeed)) px/s")
+                                .monospacedDigit()
+                                .frame(width: 64, alignment: .trailing)
+                        }
+                        HStack {
+                            Button("全选 \(ArknightsSkinAsset.skins.count) 套") {
+                                enabledSkins = Set(ArknightsSkinAsset.skins.map(\.id))
+                                ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
+                            }
+                            Button("只看动态时装 (L2D)") {
+                                enabledSkins = Set(ArknightsSkinAsset.skins.filter { $0.dynType == "L2D" }.map(\.id))
+                                ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
+                            }
+                            Button("只看限定精二动态") {
+                                enabledSkins = Set(ArknightsSkinAsset.skins.filter { $0.dynType == "E2-DYN" }.map(\.id))
+                                ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
+                            }
+                        }
+                        ScrollView {
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                                ForEach(ArknightsSkinAsset.skins) { skin in
+                                    Toggle(isOn: Binding(
+                                        get: { enabledSkins.contains(skin.id) },
+                                        set: { isOn in
+                                            if isOn {
+                                                enabledSkins.insert(skin.id)
+                                            } else if enabledSkins.count > 1 {
+                                                enabledSkins.remove(skin.id)
+                                            }
+                                            ArknightsSkinRenderer.enabledSkinIDs = enabledSkins
+                                        }
+                                    )) {
+                                        Text("[\(skin.dynType)] \(skin.operatorName) · \(skin.skinName)")
+                                            .font(.caption)
+                                            .lineLimit(1)
+                                    }
+                                    .toggleStyle(.checkbox)
+                                }
+                            }
+                        }
+                        .frame(height: 150)
                     }
-                    .frame(height: 150)
+                }
+                .onAppear {
+                    ArknightsDynamicSkinService.shared.ensureCatalogLoaded()
+                    officialCatalog = ArknightsDynamicSkinService.shared.catalog
+                }
+                .onReceive(NotificationCenter.default.publisher(for: ArknightsDynamicSkinService.catalogDidUpdateNotification)) { _ in
+                    officialCatalog = ArknightsDynamicSkinService.shared.catalog
                 }
             }
 

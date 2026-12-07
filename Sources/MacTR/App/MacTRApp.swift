@@ -133,6 +133,11 @@ struct MacTREntry {
                 if let snapTrack = NowPlayingService.shared.fetchOnceSynchronously(timeout: 2.5) {
                     LyricsService.shared.prefetchSynchronously(for: snapTrack, timeout: 3.0)
                 }
+            } else if initSet == .arknightsSkins && ArknightsSkinRenderer.sourceMode == .officialDynamic {
+                ArknightsDynamicSkinService.shared.ensureCatalogSynchronously(timeout: 5.0)
+                if let firstSkin = ArknightsDynamicSkinService.shared.catalog.first {
+                    ArknightsDynamicSkinService.shared.prefetchStillSynchronously(for: firstSkin, timeout: 3.0)
+                }
             }
             guard renderer.waitForFirstFrame() != nil else {
                 renderer.stopMetrics()
