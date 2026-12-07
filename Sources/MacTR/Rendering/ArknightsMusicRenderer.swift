@@ -391,23 +391,23 @@ final class ArknightsMusicRenderer {
         Draw.text(ctx, artistStr, x: Int(leftX), y: 122, font: artistFont,
                   color: CGColor(red: 0.88, green: 0.91, blue: 0.96, alpha: 0.90))
 
-        // Live 3-Line Synced Lyrics (`y: 162 .. 252`: prev dimmed / current highlighted / next preview)
+        // Live 3-Line Synced Lyrics (`y: 158 .. 258`: prev dimmed / current big bold / next preview)
         let nowEpoch = Date().timeIntervalSince1970
         if let lyrCtx = LyricsService.shared.currentContext(for: track, at: nowEpoch) {
-            let sideFont = NSFont.systemFont(ofSize: 14.0, weight: .medium)
-            let curFont = NSFont.systemFont(ofSize: 18.5, weight: .bold)
+            let sideFont = NSFont.systemFont(ofSize: 15.5, weight: .medium)
+            let curFont = NSFont.systemFont(ofSize: 23.0, weight: .heavy)
             if let prev = lyrCtx.previous, !prev.isEmpty {
                 Draw.text(ctx, truncateText(prev, maxWidth: maxW, font: sideFont),
-                          x: Int(leftX), y: 164, font: sideFont,
+                          x: Int(leftX), y: 158, font: sideFont,
                           color: CGColor(red: 0.86, green: 0.90, blue: 0.96, alpha: 0.44))
             }
-            Draw.text(ctx, truncateText("♪  \(lyrCtx.current)", maxWidth: maxW, font: curFont),
-                      x: Int(leftX), y: 190, font: curFont,
+            Draw.text(ctx, truncateText(lyrCtx.current, maxWidth: maxW, font: curFont),
+                      x: Int(leftX), y: 184, font: curFont,
                       color: themeBright.copy(alpha: 0.98) ?? themeBright)
             if let next = lyrCtx.next, !next.isEmpty {
                 Draw.text(ctx, truncateText(next, maxWidth: maxW, font: sideFont),
                           x: Int(leftX), y: 222, font: sideFont,
-                          color: CGColor(red: 0.88, green: 0.92, blue: 0.98, alpha: 0.56))
+                          color: CGColor(red: 0.88, green: 0.92, blue: 0.98, alpha: 0.62))
             }
         }
 

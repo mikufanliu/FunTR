@@ -81,6 +81,11 @@ final class KuroCatStageRenderer {
 
         // 6. Right Now Playing Banner & Subtle EQ (above/beside the physical turntable, no AI pills)
         drawNowPlayingHUD(ctx, theme: theme, live: live, hasLive: hasLive, isPlaying: isPlaying, time: time, reducedMotion: reducedMotion)
+
+        // 7. MV-style Top-Center Big Subtitle Lyrics (clean sky band above the cat, max readability)
+        if hasLive, let lyrCtx = LyricsService.shared.currentContext(for: live) {
+            drawSubtitleLyrics(ctx, theme: theme, context: lyrCtx)
+        }
     }
 
     // MARK: - 1. Desk Theme Backdrop
@@ -373,12 +378,10 @@ final class KuroCatStageRenderer {
                                    live: NowPlayingTrack?, hasLive: Bool, isPlaying: Bool,
                                    time: Double, reducedMotion: Bool) {
         let isTokyo = (theme == .tokyoNeon)
-        let lyrCtx = hasLive ? LyricsService.shared.currentContext(for: live) : nil
-        let hasLyrics = (lyrCtx != nil)
-        // Sits cleanly between the center cat and the right turntable (expands slightly when 3-line lyrics are active)
+        // Sits cleanly between the center cat and the right turntable (compact; lyrics live in the big center subtitle)
         let card = isTokyo
-            ? CGRect(x: 1280, y: 26, width: 596, height: hasLyrics ? 196 : 150)
-            : CGRect(x: 1244, y: 26, width: 392, height: hasLyrics ? 242 : 204)
+            ? CGRect(x: 1280, y: 34, width: 596, height: 150)
+            : CGRect(x: 1244, y: 34, width: 392, height: 204)
 
         let cardBg = isTokyo
             ? CGColor(red: 0.06, green: 0.08, blue: 0.14, alpha: 0.78)
@@ -427,27 +430,7 @@ final class KuroCatStageRenderer {
         let subStr = hasLive ? (live!.artist.isEmpty ? live!.album : live!.artist) : "QQ 音乐 / Apple Music 同步"
         let subFont = NSFont.systemFont(ofSize: 13.0, weight: .medium)
         Draw.text(ctx, ArknightsMusicRenderer.truncate(subStr, maxWidth: tw, font: subFont),
-                  x: Int(tx), y: Int(card.minY + (isTokyo ? 70 : 66)), font: subFont, color: muted)
-
-        if let lc = lyrCtx {
-            let sideF = NSFont.systemFont(ofSize: 11.5, weight: .medium)
-            let curF = NSFont.systemFont(ofSize: 13.0, weight: .bold)
-            let lyrX = isTokyo ? tx : padX
-            let lyrW = isTokyo ? (tw - 84) : (card.width - 36)
-            let baseY = isTokyo ? (card.minY + 90) : (coverRect.maxY + 8)
-            if let prev = lc.previous, !prev.isEmpty {
-                Draw.text(ctx, ArknightsMusicRenderer.truncate(prev, maxWidth: lyrW, font: sideF),
-                          x: Int(lyrX), y: Int(baseY), font: sideF,
-                          color: muted.copy(alpha: 0.48) ?? muted)
-            }
-            Draw.text(ctx, ArknightsMusicRenderer.truncate("♪ \(lc.current)", maxWidth: lyrW, font: curF),
-                      x: Int(lyrX), y: Int(baseY + 17), font: curF, color: accent)
-            if let next = lc.next, !next.isEmpty {
-                Draw.text(ctx, ArknightsMusicRenderer.truncate(next, maxWidth: lyrW, font: sideF),
-                          x: Int(lyrX), y: Int(baseY + 37), font: sideF,
-                          color: muted.copy(alpha: 0.62) ?? muted)
-            }
-        }
+                  x: Int(tx), y: Int(card.minY + (isTokyo ? 72 : 68)), font: subFont, color: muted)
 
         // Live EQ mini bars + progress bar
         let barRect = isTokyo
@@ -488,6 +471,61 @@ final class KuroCatStageRenderer {
             }
             let r = CGRect(x: eqX + CGFloat(i) * 8.0, y: eqBaseY - h, width: 4.5, height: h)
             fillRounded(ctx, r, radius: 2, color: accent.copy(alpha: isPlaying ? 0.90 : 0.35)!)
+        }
+    }
+
+    // MARK: - 6. MV-Style Big Subtitle Lyrics (above center cat, high legibility on 9.16" LCD)
+
+    private func drawSubtitleLyrics(_ ctx: CGContext, theme: KuroCatDeskTheme, context: LyricContext) {
+        let isTokyo = (theme == .tokyoNeon)
+        // Clean sky band between left HUD (maxX ≈ 586) and right HUD (minX = 1244/1280), above cat ears (y ≈ 125)
+        let bandMinX: CGFloat = 598
+        let bandMaxX: CGFloat = isTokyo ? 1266 : 1230
+        let bandW = bandMaxX - bandMinX
+        let cx = (bandMinX + bandMaxX) * 0.5
+
+        let curFont = NSFont.systemFont(ofSize: 30.0, weight: .heavy)
+        let nextFont = NSFont.systemFont(ofSize: 18.0, weight: .semibold)
+        let curStr = ArknightsMusicRenderer.truncate(context.current, maxWidth: bandW - 36, font: curFont)
+        let nextStr = (context.next ?? "").isEmpty
+            ? ""
+            : ArknightsMusicRenderer.truncate(context.next!, maxWidth: bandW - 48, font: nextFont)
+
+        let curW = (curStr as NSString).size(withAttributes: [.font: curFont]).width
+        let nextW = nextStr.isEmpty ? 0.0 : (nextStr as NSString).size(withAttributes: [.font: nextFont]).width
+        let pillW = min(bandW, max(curW, nextW) + 52)
+        let pillH: CGFloat = nextStr.isEmpty ? 54.0 : 86.0
+        let pillRect = CGRect(x: cx - pillW * 0.5, y: 18, width: pillW, height: pillH)
+
+        // Subtle feathered frosted backdrop so white subtitles stay razor-sharp over bright sky/window details
+        let pillBg = isTokyo
+            ? CGColor(red: 0.04, green: 0.06, blue: 0.12, alpha: 0.56)
+            : CGColor(red: 0.12, green: 0.08, blue: 0.06, alpha: 0.58)
+        let pillBorder = isTokyo
+            ? CGColor(red: 0.36, green: 0.90, blue: 0.98, alpha: 0.24)
+            : CGColor(red: 0.98, green: 0.84, blue: 0.56, alpha: 0.26)
+        fillRounded(ctx, pillRect, radius: 14, color: pillBg)
+        strokeRounded(ctx, pillRect, radius: 14, color: pillBorder, width: 1.0)
+
+        let mainColor = CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        let nextColor = isTokyo
+            ? CGColor(red: 0.72, green: 0.94, blue: 1.0, alpha: 0.78)
+            : CGColor(red: 1.0, green: 0.90, blue: 0.70, alpha: 0.80)
+        let glowColor = isTokyo
+            ? CGColor(red: 0.20, green: 0.85, blue: 1.0, alpha: 0.45)
+            : CGColor(red: 1.0, green: 0.76, blue: 0.35, alpha: 0.40)
+
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 8, color: glowColor)
+        let curY = nextStr.isEmpty ? Int(pillRect.minY + 10) : Int(pillRect.minY + 8)
+        Draw.centeredText(ctx, curStr, cx: Int(cx), y: curY, font: curFont, color: mainColor)
+        ctx.restoreGState()
+
+        if !nextStr.isEmpty {
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.70))
+            Draw.centeredText(ctx, nextStr, cx: Int(cx), y: Int(pillRect.minY + 50), font: nextFont, color: nextColor)
+            ctx.restoreGState()
         }
     }
 
