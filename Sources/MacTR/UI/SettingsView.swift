@@ -153,14 +153,14 @@ struct SettingsView: View {
                     Button("⚡ 立即预览启动动画") {
                         state.replayBootIntro()
                     }
-                    if state.currentSet.group != .system {
+                    if state.currentSet.group.scenes.count > 1 {
                         Button("⏭️ 切换组内下一场景") {
                             state.advanceToNextSceneInGroup()
                         }
                     }
                 }
 
-                if state.currentSet.group != .system {
+                if state.currentSet.group.scenes.count > 1 {
                     Picker("组内自动轮播", selection: $state.autoRotateMode) {
                         ForEach(AutoRotateMode.allCases) { mode in
                             Text(mode.rawValue).tag(mode)

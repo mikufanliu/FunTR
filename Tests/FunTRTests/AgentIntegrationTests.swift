@@ -117,7 +117,7 @@ final class AgentIntegrationTests: XCTestCase {
 
     func testPersistedDisplayMigrationAndCLISelection() {
         XCTAssertEqual(DisplaySet.allCases, [
-            .systemMonitor, .kuroCat, .arcadeRoulette,
+            .kuroCat, .arcadeRoulette,
             .coinPusher, .oceanFishing, .arknightsModules,
             .arknightsMedals, .arknightsRelics, .arknightsSkins,
             .arknightsMaterials, .arknightsMusic, .arknightsEnemies, .arknightsFurnitures
@@ -126,8 +126,8 @@ final class AgentIntegrationTests: XCTestCase {
             XCTAssertEqual(DisplaySet.restored(name), .arcadeRoulette)
             XCTAssertEqual(DisplaySet.initial(arguments: ["FunTR"], stored: name), .arcadeRoulette)
         }
-        XCTAssertEqual(DisplaySet.restored("System Monitor"), .systemMonitor)
-        XCTAssertEqual(DisplaySet.restored("unknown"), .systemMonitor)
+        XCTAssertEqual(DisplaySet.restored("System Monitor"), .kuroCat)
+        XCTAssertEqual(DisplaySet.restored("unknown"), .kuroCat)
         for set in DisplaySet.allCases {
             XCTAssertEqual(DisplaySet.restored(set.rawValue), set)
             XCTAssertEqual(DisplaySet.initial(arguments: ["FunTR", "--agent-view", set.commandName], stored: "System Monitor"), set)

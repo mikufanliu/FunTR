@@ -15,7 +15,6 @@ extension Notification.Name {
 }
 
 enum DisplayGroup: String, CaseIterable, Identifiable, Sendable {
-    case system = "系统监控"
     case companion = "桌面伴侣"
     case arcade = "AI 游戏厅"
     case arknights = "明日方舟展馆"
@@ -24,7 +23,6 @@ enum DisplayGroup: String, CaseIterable, Identifiable, Sendable {
 
     var icon: String {
         switch self {
-        case .system: "🖥️"
         case .companion: "🐈‍⬛"
         case .arcade: "🕹️"
         case .arknights: "◆"
@@ -34,7 +32,7 @@ enum DisplayGroup: String, CaseIterable, Identifiable, Sendable {
     var bootStyle: BootIntroRenderer.Style {
         switch self {
         case .arcade: .cyberArcade
-        case .system, .companion, .arknights: .prtsRhodes
+        case .companion, .arknights: .prtsRhodes
         }
     }
 
@@ -52,7 +50,6 @@ enum AutoRotateMode: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
-    case systemMonitor = "System Monitor"
     case kuroCat = "打字小黑猫"
     case arcadeRoulette = "街机水果机"
     case coinPusher = "黄金推币机"
@@ -67,12 +64,10 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     case arknightsFurnitures = "方舟基建家具"
 
     var id: String { rawValue }
-    var isAgent: Bool { self != .systemMonitor }
+    var isAgent: Bool { true }
 
     var group: DisplayGroup {
         switch self {
-        case .systemMonitor:
-            return .system
         case .kuroCat:
             return .companion
         case .arcadeRoulette, .coinPusher, .oceanFishing:
@@ -84,7 +79,6 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
     }
     var commandName: String {
         switch self {
-        case .systemMonitor: "system"
         case .kuroCat: "kurocat"
         case .arcadeRoulette: "roulette"
         case .coinPusher: "pusher"
@@ -117,7 +111,7 @@ enum DisplaySet: String, CaseIterable, Identifiable, Sendable {
         ].contains(value) {
             return .arcadeRoulette
         }
-        return value.flatMap(Self.init(rawValue:)) ?? .systemMonitor
+        return value.flatMap(Self.init(rawValue:)) ?? .kuroCat
     }
 
     static func initial(arguments: [String] = CommandLine.arguments,
@@ -396,7 +390,7 @@ final class DisplayEngine: @unchecked Sendable {
     private var lastFrameSize = 0
 
     // Settings (atomically accessed)
-    private var currentSet: DisplaySet = .systemMonitor
+    private var currentSet: DisplaySet = .kuroCat
     private var brightness: Int = 5
     private var interval: Double = 0.5
     private var rotateDisplay: Bool = false
@@ -660,31 +654,20 @@ final class DisplayEngine: @unchecked Sendable {
             //   · 15fps while something is actively animating (agent working / hot CPU)
             //   · 12fps otherwise on the monitor — keeps the idle chibi smooth
             //   · the low `interval` only applies to non-animated sets
-            let high = (currentSet == .systemMonitor) && monitorRenderer.wantsHighFrameRate()
-            let frameInterval: Double
-            if high || currentSet.isAgent {
-                frameInterval = 1.0 / 15.0
-            } else if currentSet == .systemMonitor {
-                frameInterval = 1.0 / 12.0
-            } else {
-                frameInterval = interval
-            }
+            let frameInterval: Double = 1.0 / 15.0
             nextDeadline = nextDeadline + .milliseconds(Int(frameInterval * 1000))
 
             // autoreleasepool forces CG raster data / CGImage release each frame
             // Without this, Core Graphics caches hundreds of 3.6MB images → GB leak
             autoreleasepool {
                 let set = currentSet
-                // Wallpapers are already exposed; the brightness boost is for the dark
-                // dashboard only. Boosting a photo blows the whites out, so the saver
-                // sends at level 1 (no multiply).
-                let bright = monitorRenderer.isScreensaverActive() || set.isAgent ? 1 : brightness
+                let bright = 1
                 let rotate = rotateDisplay
 
                 let jpeg: Data?
 
                 switch set {
-                case .systemMonitor, .kuroCat, .arcadeRoulette,
+                case .kuroCat, .arcadeRoulette,
                      .coinPusher, .oceanFishing, .arknightsModules,
                      .arknightsMedals, .arknightsRelics, .arknightsSkins,
                      .arknightsMaterials, .arknightsMusic, .arknightsEnemies, .arknightsFurnitures:

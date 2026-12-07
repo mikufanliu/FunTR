@@ -440,11 +440,6 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.addItem(.separator())
 
         // Display Groups — clean grouped menu
-        let sysItem = NSMenuItem(title: "🖥️ 系统监控 (System Monitor)", action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
-        sysItem.target = self
-        sysItem.representedObject = DisplaySet.systemMonitor.rawValue
-        menu.addItem(sysItem)
-
         // KuroCat Submenu (direct activate + desk theme + cat coat + keyboard)
         let kuroCatMenu = NSMenu()
         let kuroActivate = NSMenuItem(title: "切换到打字小黑猫", action: #selector(selectDisplaySet(_:)), keyEquivalent: "")
@@ -609,9 +604,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         let activeGroup = appState.currentSet.group
         for item in menu.items {
             if let tag = item.representedObject as? String {
-                if tag == DisplaySet.systemMonitor.rawValue {
-                    item.state = appState.currentSet == .systemMonitor ? .on : .off
-                } else if tag == DisplaySet.kuroCat.rawValue {
+                if tag == DisplaySet.kuroCat.rawValue {
                     item.state = appState.currentSet == .kuroCat ? .on : .off
                     item.title = appState.currentSet == .kuroCat
                         ? "🐈‍⬛ 打字小黑猫 · \(KuroCatDeskTheme.current.rawValue)"
