@@ -64,7 +64,7 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
     private var _catalogLoadedFromNetwork = false
     private var _lastCatalogError: String?
 
-    // Active video playback state (only 1 AVPlayer alive at a time to keep memory & CPU tiny)
+    // Active video playback state + next-skin prewarm player for zero-stall instant transitions
     private var player: AVPlayer?
     private var playerItem: AVPlayerItem?
     private var videoOutput: AVPlayerItemVideoOutput?
@@ -74,6 +74,18 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
     private var currentVideoFrame: CGImage?
     private var currentVideoReady = false
     private var lastFrameExtractTime: Double = 0
+
+    // Prewarmed next player (starts buffering ~6s before switch so transition is instant!)
+    private var prewarmPlayer: AVPlayer?
+    private var prewarmItem: AVPlayerItem?
+    private var prewarmOutput: AVPlayerItemVideoOutput?
+    private var prewarmObserver: NSObjectProtocol?
+    private var prewarmCID: String?
+    private var prewarmURL: String?
+
+    // Local MP4 disk cache (instant 0ms startup on repeat plays)
+    private let videoCacheDir: URL
+    private var videoDownloadsInFlight: Set<String> = []
 
     // Cached still illustrations (at most 6 in RAM) + disk cache
     private var stillCache: [String: CGImage] = [:]
@@ -86,8 +98,10 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         cacheDir = caches.appendingPathComponent("com.funtr.akskins", isDirectory: true)
+        videoCacheDir = cacheDir.appendingPathComponent("videos", isDirectory: true)
         catalogCacheURL = cacheDir.appendingPathComponent("catalog_v1.json")
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: videoCacheDir, withIntermediateDirectories: true)
         loadCatalogFromDisk()
     }
 
@@ -276,7 +290,169 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
         }
     }
 
-    // MARK: - Active Video Playback (AVPlayer + AVPlayerItemVideoOutput)
+    // MARK: - Active Video Playback (AVPlayer + Prewarm + Local MP4 Cache)
+
+    private func localVideoURL(for remoteURL: String) -> URL? {
+        guard remoteURL.lowercased().hasSuffix(".mp4") else { return nil }
+        let fileName = (remoteURL as NSString).lastPathComponent
+        guard !fileName.isEmpty else { return nil }
+        return videoCacheDir.appendingPathComponent(fileName)
+    }
+
+    private func startBackgroundMP4Cache(remoteURL: String) {
+        guard let dest = localVideoURL(for: remoteURL),
+              !FileManager.default.fileExists(atPath: dest.path),
+              let url = URL(string: remoteURL) else {
+            return
+        }
+        lock.lock()
+        if videoDownloadsInFlight.contains(remoteURL) {
+            lock.unlock()
+            return
+        }
+        videoDownloadsInFlight.insert(remoteURL)
+        lock.unlock()
+
+        var req = URLRequest(url: url)
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://ak.hypergryph.com/archive/dynamicCompile", forHTTPHeaderField: "Referer")
+
+        URLSession.shared.downloadTask(with: req) { [weak self] tmpURL, _, _ in
+            guard let self else { return }
+            defer {
+                self.lock.lock()
+                self.videoDownloadsInFlight.remove(remoteURL)
+                self.lock.unlock()
+            }
+            guard let tmpURL else { return }
+            try? FileManager.default.removeItem(at: dest)
+            try? FileManager.default.moveItem(at: tmpURL, to: dest)
+            self.pruneVideoCacheIfNeeded()
+        }.resume()
+    }
+
+    private func pruneVideoCacheIfNeeded() {
+        // Keep at most 14 cached MP4 files (~450MB cap) ordered by modification date
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: videoCacheDir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: .skipsHiddenFiles
+        ), urls.count > 14 else {
+            return
+        }
+        let sorted = urls.sorted { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da > db
+        }
+        for old in sorted.dropFirst(14) {
+            try? FileManager.default.removeItem(at: old)
+        }
+    }
+
+    private func makeAVPlayer(remoteURL: String) -> (AVPlayer, AVPlayerItem, AVPlayerItemVideoOutput, NSObjectProtocol)? {
+        let playbackURL: URL
+        let isLocal: Bool
+        if let local = localVideoURL(for: remoteURL), FileManager.default.fileExists(atPath: local.path) {
+            playbackURL = local
+            isLocal = true
+        } else if let remote = URL(string: remoteURL) {
+            playbackURL = remote
+            isLocal = false
+            startBackgroundMP4Cache(remoteURL: remoteURL)
+        } else {
+            return nil
+        }
+
+        let asset: AVURLAsset
+        if isLocal {
+            asset = AVURLAsset(url: playbackURL)
+        } else {
+            asset = AVURLAsset(url: playbackURL, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": [
+                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+                    "Referer": "https://ak.hypergryph.com/archive/dynamicCompile"
+                ]
+            ])
+        }
+        let item = AVPlayerItem(asset: asset)
+        if !isLocal {
+            item.preferredForwardBufferDuration = 1.2
+        }
+        let attrs: [String: Int] = [
+            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+        ]
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: attrs)
+        item.add(output)
+
+        let p = AVPlayer(playerItem: item)
+        p.isMuted = true
+        p.automaticallyWaitsToMinimizeStalling = false
+        p.actionAtItemEnd = .none
+
+        let obs = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak p] _ in
+            p?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+            p?.play()
+        }
+        return (p, item, output, obs)
+    }
+
+    func prewarmNext(skin: ArknightsOfficialSkin, actionIndex: Int = 0) {
+        guard !skin.actions.isEmpty else { return }
+        let safeIdx = max(0, min(actionIndex, skin.actions.count - 1))
+        let action = skin.actions[safeIdx]
+
+        lock.lock()
+        if currentSkinCID == skin.cid && currentActionURL == action.url {
+            lock.unlock()
+            return
+        }
+        if prewarmCID == skin.cid && prewarmURL == action.url {
+            lock.unlock()
+            return
+        }
+        prewarmCID = skin.cid
+        prewarmURL = action.url
+        lock.unlock()
+
+        prefetchStill(for: skin)
+        startBackgroundMP4Cache(remoteURL: action.url)
+
+        DispatchQueue.main.async { [weak self] in
+            self?.setupPrewarmPlayerOnMain(remoteURL: action.url, expectedURL: action.url)
+        }
+    }
+
+    private func setupPrewarmPlayerOnMain(remoteURL: String, expectedURL: String) {
+        tearDownPrewarmOnMain(clearIdentity: false)
+        lock.lock()
+        guard prewarmURL == expectedURL else {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+
+        guard let (p, item, output, obs) = makeAVPlayer(remoteURL: remoteURL) else { return }
+        lock.lock()
+        guard prewarmURL == expectedURL else {
+            lock.unlock()
+            NotificationCenter.default.removeObserver(obs)
+            p.pause()
+            return
+        }
+        prewarmPlayer = p
+        prewarmItem = item
+        prewarmOutput = output
+        prewarmObserver = obs
+        lock.unlock()
+
+        // Start prerolling silently so frames are ready immediately when promoted
+        p.play()
+    }
 
     func preparePlayback(for skin: ArknightsOfficialSkin, actionIndex: Int) {
         guard !skin.actions.isEmpty else { return }
@@ -289,22 +465,54 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
             lock.unlock()
             return
         }
+
+        // Fast path: promote prewarmed player instantly with ZERO buffering pause!
+        if prewarmCID == skin.cid && prewarmURL == action.url,
+           let promotedP = prewarmPlayer,
+           let promotedItem = prewarmItem,
+           let promotedOut = prewarmOutput,
+           let promotedObs = prewarmObserver {
+            let oldObs = loopObserver
+            let oldPlayer = player
+            player = promotedP
+            playerItem = promotedItem
+            videoOutput = promotedOut
+            loopObserver = promotedObs
+            prewarmPlayer = nil
+            prewarmItem = nil
+            prewarmOutput = nil
+            prewarmObserver = nil
+            prewarmCID = nil
+            prewarmURL = nil
+            currentSkinCID = skin.cid
+            currentActionURL = action.url
+            currentVideoFrame = nil
+            currentVideoReady = false
+            lock.unlock()
+
+            DispatchQueue.main.async {
+                if let oldObs { NotificationCenter.default.removeObserver(oldObs) }
+                oldPlayer?.pause()
+                oldPlayer?.replaceCurrentItem(with: nil)
+                promotedP.play()
+            }
+            return
+        }
+
         currentSkinCID = skin.cid
         currentActionURL = action.url
         currentVideoReady = false
         currentVideoFrame = nil
         lock.unlock()
 
-        // Prefetch still image immediately so there is never a blank frame while AVPlayer buffers
         prefetchStill(for: skin)
 
-        guard let url = URL(string: action.url) else { return }
         DispatchQueue.main.async { [weak self] in
-            self?.setupAVPlayerOnMain(url: url, expectedURL: action.url)
+            self?.setupAVPlayerOnMain(remoteURL: action.url, expectedURL: action.url)
         }
     }
 
-    private func setupAVPlayerOnMain(url: URL, expectedURL: String) {
+    private func setupAVPlayerOnMain(remoteURL: String, expectedURL: String) {
         lock.lock()
         if currentActionURL != expectedURL {
             lock.unlock()
@@ -314,31 +522,7 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
 
         tearDownPlayerOnMain()
 
-        let asset = AVURLAsset(url: url, options: [
-            "AVURLAssetHTTPHeaderFieldsKey": [
-                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
-                "Referer": "https://ak.hypergryph.com/archive/dynamicCompile"
-            ]
-        ])
-        let item = AVPlayerItem(asset: asset)
-        let attrs: [String: Int] = [
-            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
-        ]
-        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: attrs)
-        item.add(output)
-
-        let p = AVPlayer(playerItem: item)
-        p.isMuted = true
-        p.actionAtItemEnd = .none
-
-        let obs = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime,
-            object: item,
-            queue: .main
-        ) { [weak p] _ in
-            p?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
-            p?.play()
-        }
+        guard let (p, item, output, obs) = makeAVPlayer(remoteURL: remoteURL) else { return }
 
         lock.lock()
         if currentActionURL != expectedURL {
@@ -362,9 +546,12 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
         currentActionURL = nil
         currentVideoReady = false
         currentVideoFrame = nil
+        prewarmCID = nil
+        prewarmURL = nil
         lock.unlock()
         DispatchQueue.main.async { [weak self] in
             self?.tearDownPlayerOnMain()
+            self?.tearDownPrewarmOnMain(clearIdentity: true)
         }
     }
 
@@ -376,6 +563,27 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
         player = nil
         playerItem = nil
         videoOutput = nil
+        lock.unlock()
+
+        if let obs = oldObs {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        oldPlayer?.pause()
+        oldPlayer?.replaceCurrentItem(with: nil)
+    }
+
+    private func tearDownPrewarmOnMain(clearIdentity: Bool) {
+        lock.lock()
+        let oldObs = prewarmObserver
+        let oldPlayer = prewarmPlayer
+        prewarmObserver = nil
+        prewarmPlayer = nil
+        prewarmItem = nil
+        prewarmOutput = nil
+        if clearIdentity {
+            prewarmCID = nil
+            prewarmURL = nil
+        }
         lock.unlock()
 
         if let obs = oldObs {

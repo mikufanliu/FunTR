@@ -22,8 +22,8 @@ final class ArknightsSkinRenderer {
     }
 
     enum DisplayStyle: String, CaseIterable, Identifiable, Sendable {
-        case cinemaWide    = "全屏宽银幕 (1920×480 沉浸裁切)"
-        case splitGallery  = "完整 16:9 画廊 (左右虚化延展 + 干员铭牌)"
+        case cinemaWide    = "全屏铺满 (1920×480 沉浸无字)"
+        case splitGallery  = "完整 16:9 居中 (柔光延展)"
 
         var id: String { rawValue }
     }
@@ -68,11 +68,11 @@ final class ArknightsSkinRenderer {
 
     static var displayStyle: DisplayStyle {
         get {
-            let raw = UserDefaults.standard.string(forKey: "arknightsOfficialDisplayStyle") ?? DisplayStyle.splitGallery.rawValue
-            return DisplayStyle(rawValue: raw) ?? .splitGallery
+            let raw = UserDefaults.standard.string(forKey: "arknightsOfficialDisplayStyleV2") ?? DisplayStyle.cinemaWide.rawValue
+            return DisplayStyle(rawValue: raw) ?? .cinemaWide
         }
         set {
-            UserDefaults.standard.set(newValue.rawValue, forKey: "arknightsOfficialDisplayStyle")
+            UserDefaults.standard.set(newValue.rawValue, forKey: "arknightsOfficialDisplayStyleV2")
         }
     }
 
@@ -138,13 +138,13 @@ final class ArknightsSkinRenderer {
 
     static var showMetadataHUD: Bool {
         get {
-            if UserDefaults.standard.object(forKey: "arknightsOfficialShowHUD") == nil {
-                return true
+            if UserDefaults.standard.object(forKey: "arknightsOfficialShowHUDV2") == nil {
+                return false
             }
-            return UserDefaults.standard.bool(forKey: "arknightsOfficialShowHUD")
+            return UserDefaults.standard.bool(forKey: "arknightsOfficialShowHUDV2")
         }
         set {
-            UserDefaults.standard.set(newValue, forKey: "arknightsOfficialShowHUD")
+            UserDefaults.standard.set(newValue, forKey: "arknightsOfficialShowHUDV2")
         }
     }
 
@@ -312,10 +312,16 @@ final class ArknightsSkinRenderer {
 
         service.preparePlayback(for: activeSkin, actionIndex: actionIdx)
 
-        // Prefetch next skin's still image for seamless transitions
-        if pool.count > 1 {
+        // Prewarm next skin's AVPlayer + local MP4 cache 6s ahead so switches are 0-delay instant
+        if pool.count > 1 && pinned == "auto" {
             let nextSkin = pool[(officialSkinIndex + 1) % pool.count]
-            service.prefetchStill(for: nextSkin)
+            let interval = Self.officialSwitchIntervalSec
+            if interval > 1.0 && (interval - officialElapsed) <= 7.0 {
+                let nextActIdx = nextSkin.actions.firstIndex(where: { $0.name.contains("标准") }) ?? 0
+                service.prewarmNext(skin: nextSkin, actionIndex: nextActIdx)
+            } else {
+                service.prefetchStill(for: nextSkin)
+            }
         }
 
         let liveFrame = service.latestVideoFrame(for: activeSkin, time: time, reducedMotion: reducedMotion)
@@ -364,85 +370,66 @@ final class ArknightsSkinRenderer {
 
         switch style {
         case .cinemaWide:
-            // Aspect-fill across 1920×480 with configurable vertical crop focus + gentle slow breathing pan
+            // Pure full-bleed 1920×480 aspect-fill with gentle smooth vertical sweep around user's focus point
             let scale = 1920.0 / imgW
             let drawW: CGFloat = 1920.0
             let drawH: CGFloat = imgH * scale // 1080 for 1920x1080
             let maxOffset = max(0, drawH - 480.0)
-            let drift: Double = reducedMotion ? 0.0 : sin(time * 0.22) * 0.04
+            let drift: Double = reducedMotion ? 0.0 : sin(time * 0.18) * 0.08
             let focusY = max(0.0, min(1.0, Self.cinemaVerticalFocus + drift))
             let topY = -maxOffset * CGFloat(focusY)
             drawCGImage(ctx, image, in: CGRect(x: 0, y: topY, width: drawW, height: drawH))
 
-            // Subtle left/bottom cinematic vignette for HUD legibility
-            let cs = CGColorSpaceCreateDeviceRGB()
-            if let grad = CGGradient(
-                colorsSpace: cs,
-                colors: [
-                    CGColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 0.72),
-                    CGColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 0.0)
-                ] as CFArray,
-                locations: [0.0, 1.0]
-            ) {
-                ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: 240), end: CGPoint(x: 520, y: 240), options: [])
+            if Self.showMetadataHUD {
+                let cs = CGColorSpaceCreateDeviceRGB()
+                if let grad = CGGradient(
+                    colorsSpace: cs,
+                    colors: [
+                        CGColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 0.70),
+                        CGColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 0.0)
+                    ] as CFArray,
+                    locations: [0.0, 1.0]
+                ) {
+                    ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: 240), end: CGPoint(x: 480, y: 240), options: [])
+                }
             }
 
         case .splitGallery:
-            // 1) Ambient atmospheric backdrop: zoomed + darkened aspect-fill so the 1920x480 wings match the skin's color palette
+            // 1) Ambient darkened wing backdrop matching the video's palette (no clutter text!)
             let bgScale = 1920.0 / imgW
             let bgH = imgH * bgScale
             let bgTop = -(bgH - 480.0) * 0.32
             ctx.saveGState()
             drawCGImage(ctx, image, in: CGRect(x: 0, y: bgTop, width: 1920, height: bgH))
-            ctx.setFillColor(CGColor(red: 0.04, green: 0.05, blue: 0.08, alpha: 0.87))
+            ctx.setFillColor(CGColor(red: 0.03, green: 0.04, blue: 0.06, alpha: 0.86))
             ctx.fill(fullRect)
             ctx.restoreGState()
 
-            // Subtle PRTS tactical grid lines on the left/right wings
-            ctx.saveGState()
-            ctx.setStrokeColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.045))
-            ctx.setLineWidth(1.0)
-            for gx in stride(from: 60.0, to: 1920.0, by: 60.0) {
-                ctx.move(to: CGPoint(x: gx, y: 0))
-                ctx.addLine(to: CGPoint(x: gx, y: 480))
-            }
-            for gy in stride(from: 60.0, to: 480.0, by: 60.0) {
-                ctx.move(to: CGPoint(x: 0, y: gy))
-                ctx.addLine(to: CGPoint(x: 1920, y: gy))
-            }
-            ctx.strokePath()
-            ctx.restoreGState()
-
-            // 2) Uncut full 16:9 official 1080p video stage (854×480), slightly right-of-center so the left wing hosts the PRTS placard cleanly
+            // 2) Pure uncut 16:9 1080p video centered (or nudged right only if user explicitly enabled HUD)
             let stageH: CGFloat = 480.0
             let stageW: CGFloat = min(1160.0, stageH * (imgW / imgH))
             let stageX: CGFloat = Self.showMetadataHUD ? 630.0 : (1920.0 - stageW) * 0.5
             let stageRect = CGRect(x: stageX, y: 0, width: stageW, height: stageH)
 
-            // Soft feathered wing blend behind the stage edges
+            // Soft feathered blend into the ambient wings (no hard cyan border lines)
             let cs = CGColorSpaceCreateDeviceRGB()
             if let shadowGrad = CGGradient(
                 colorsSpace: cs,
                 colors: [
                     CGColor(red: 0, green: 0, blue: 0, alpha: 0.0),
-                    CGColor(red: 0, green: 0, blue: 0, alpha: 0.65)
+                    CGColor(red: 0, green: 0, blue: 0, alpha: 0.72)
                 ] as CFArray,
                 locations: [0.0, 1.0]
             ) {
                 ctx.drawLinearGradient(shadowGrad,
-                                       start: CGPoint(x: stageRect.minX - 64, y: 240),
+                                       start: CGPoint(x: stageRect.minX - 90, y: 240),
                                        end: CGPoint(x: stageRect.minX, y: 240), options: [])
                 ctx.drawLinearGradient(shadowGrad,
-                                       start: CGPoint(x: stageRect.maxX + 64, y: 240),
+                                       start: CGPoint(x: stageRect.maxX + 90, y: 240),
                                        end: CGPoint(x: stageRect.maxX, y: 240), options: [])
             }
 
             drawCGImage(ctx, image, in: stageRect)
-
-            // Crisp Rhodes Island accent edge lines flanking the 16:9 stage
-            ctx.setFillColor(CGColor(red: 0.14, green: 0.78, blue: 0.96, alpha: 0.55))
-            ctx.fill(CGRect(x: stageRect.minX - 2, y: 0, width: 2, height: 480))
-            ctx.fill(CGRect(x: stageRect.maxX, y: 0, width: 2, height: 480))
         }
 
         ctx.restoreGState()
