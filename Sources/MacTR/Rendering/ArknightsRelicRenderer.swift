@@ -1,12 +1,14 @@
-// ArknightsRelicRenderer.swift — 1920 × 480 Official Arknights Integrated Strategies "珍藏陈列室 SHOWROOM"
+// ArknightsRelicRenderer.swift — 1920 × 480 Official Arknights "珍藏陈列室 SHOWROOM" Center-Focus Sliding Stage
 //
-// Modeled directly on the official Hypergryph IS web exhibition (`ak.hypergryph.com/is/crimsonsolitaire`):
-//   · Deep theater obsidian backdrop with ultra-low-contrast topic crest watermark & misty vignette
-//   · Minimalist top header: thin antique-gold hairlines + diamond finials + serif "珍藏陈列室" + tracked "SHOWROOM"
-//   · Left museum focal alcove (`x: 34 .. 590`): bare levitating relic specimen with subtle spotlight,
-//     serif title, restrained gold effect line, and muted flavor inscription (zero plastic rarity pills)
-//   · Right showroom matrix (`x: 640 .. 1882`): 2 rows × 7 columns of pure corner-bracketed 1px dark cells
-//     with faint 3-digit archive indices (`001`, `002`, ...) — zero solid card fills, zero rounded boxes
+// Combines the restrained museum aesthetic of `ak.hypergryph.com/is/crimsonsolitaire` with a dramatic
+// center-magnified sliding carousel built for the 1920×480 ultra-wide screen:
+//   · Deep obsidian theater backdrop + ultra-low-contrast official IS crest watermark
+//   · Official top rule: — ✦ 珍 藏 陈 列 室 ✦ — / S H O W R O O M
+//   · Center Spotlight Stage (`cx = 960`): current relic glides smoothly into the center, enlarging to
+//     a crisp 268×268 bare specimen inside fine antique-gold L-brackets + subtle spotlight, paired with
+//     large readable serif title, gold effect line, and flavor inscription
+//   · Symmetrical Flanking Rails (`±540px`, `±770px`): neighboring relics glide smoothly along the track
+//     in pure 1px dim corner-bracketed frames with faint 3-digit archive indices (zero solid cards)
 //
 // @author liuyuxiang
 
@@ -26,9 +28,8 @@ final class ArknightsRelicRenderer {
         var id: String { rawValue }
     }
 
-    private var scrollOffsetPx: Double = 0.0
+    private var cycleCursor: Double = 0.0
     private var lastRenderTime: Double = 0.0
-    private var lastFocusIdx: Int = -1
     private(set) var completedUnitCount: Int = 0
 
     static var topicFilter: TopicFilter {
@@ -78,9 +79,7 @@ final class ArknightsRelicRenderer {
         let enabledSet = Self.enabledRelicIDs
         let filter = Self.topicFilter
         let baseRelics = ArknightsRelicAsset.relics.filter { relic in
-            guard enabledSet.contains(relic.id) else {
-                return false
-            }
+            guard enabledSet.contains(relic.id) else { return false }
             switch filter {
             case .all:    return true
             case .rogue4: return relic.topicId == "rogue_4"
@@ -93,299 +92,327 @@ final class ArknightsRelicRenderer {
         let activeRelics = baseRelics.isEmpty ? ArknightsRelicAsset.relics : baseRelics
         guard !activeRelics.isEmpty else { return }
 
-        // Smooth dwell-advance focus index (changes every ~5.5s at default speed 34)
+        // Dwell-and-Glide cycle (~5.2s per relic at default speed 34: 74% stationary dwell, 26% silky glide)
         let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
-        let focusDur = speed > 0.1 ? max(2.2, 185.0 / speed) : 999999.0
-        let focusIdx: Int
-        if speed > 0.1 {
-            let phase = max(0.0, time) / focusDur
-            focusIdx = Int(floor(phase)) % activeRelics.count
-            if lastFocusIdx >= 0 && focusIdx != lastFocusIdx {
+        let prevIdx = Int(floor(cycleCursor))
+        if activeRelics.count > 1 && speed > 0.1 {
+            let cyclesPerSec = speed / 180.0
+            let nextCursor = cycleCursor + dt * cyclesPerSec
+            if Int(floor(nextCursor)) != prevIdx {
                 completedUnitCount += 1
             }
-            lastFocusIdx = focusIdx
-        } else {
-            focusIdx = 0
+            cycleCursor = nextCursor.truncatingRemainder(dividingBy: Double(activeRelics.count))
         }
-        let activeRelic = activeRelics[focusIdx]
 
-        // 1. Deep obsidian theater backdrop + subtle low-contrast official IS emblem watermark
-        drawShowroomBackdrop(ctx, relic: activeRelic, time: time)
+        let baseIdx = Int(floor(cycleCursor)) % activeRelics.count
+        let rawPhase = cycleCursor - floor(cycleCursor)
+        let dwellRatio: Double = 0.74
+        let easedFrac: Double
+        if rawPhase < dwellRatio || activeRelics.count <= 1 {
+            easedFrac = 0.0
+        } else {
+            let t = (rawPhase - dwellRatio) / (1.0 - dwellRatio)
+            easedFrac = t * t * (3.0 - 2.0 * t)
+        }
 
-        // 2. Official top header: — ❖ 珍藏陈列室 ❖ — / SHOWROOM
-        drawShowroomHeader(ctx, relic: activeRelic)
+        let displayFocusIdx = easedFrac > 0.5 ? (baseIdx + 1) % activeRelics.count : baseIdx
+        let activeRelic = activeRelics[displayFocusIdx]
 
-        // 3. Left focal museum alcove (`x: 42 .. 590`)
-        drawFocalAlcove(ctx, relic: activeRelic, archiveNumber: focusIdx + 1, totalCount: activeRelics.count, time: time, reducedMotion: reducedMotion)
+        // 1. Deep theater obsidian backdrop + ultra-faint topic crest
+        drawShowroomBackdrop(ctx, relic: activeRelic)
 
-        // 4. Right showroom matrix (`x: 642 .. 1876`): 2 rows × 7 columns of pure 1px L-corner cells
-        drawShowroomMatrix(ctx, relics: activeRelics, focusIdx: focusIdx, dt: dt, speed: speed, time: time)
+        // 2. Official top header: — ✦ 珍 藏 陈 列 室 ✦ — / S H O W R O O M
+        drawShowroomHeader(ctx, relic: activeRelic, index: displayFocusIdx + 1, total: activeRelics.count)
+
+        // 3. Center-Magnified Sliding Carousel Track
+        drawSlidingCarousel(ctx, relics: activeRelics, baseIdx: baseIdx, frac: easedFrac,
+                            dwellProgress: min(1.0, rawPhase / dwellRatio),
+                            time: time, reducedMotion: reducedMotion)
     }
 
     // MARK: - 1. Deep Obsidian Theater Backdrop
 
-    private func drawShowroomBackdrop(_ ctx: CGContext, relic: ArknightsRelicAsset.RelicItem, time: Double) {
+    private func drawShowroomBackdrop(_ ctx: CGContext, relic: ArknightsRelicAsset.RelicItem) {
         let fullRect = CGRect(x: 0, y: 0, width: 1920, height: 480)
-        ctx.setFillColor(CGColor(red: 0.025, green: 0.025, blue: 0.028, alpha: 1.0))
+        ctx.setFillColor(CGColor(red: 0.024, green: 0.024, blue: 0.028, alpha: 1.0))
         ctx.fill(fullRect)
 
-        // Ultra-subtle official IS topic backdrop ghosted at ~14% opacity
         if let tv = ArknightsRelicAsset.topicVisuals[relic.topicId] {
             ctx.saveGState()
             ctx.setAlpha(0.14)
             drawCGImage(ctx, tv.bgImage, in: fullRect)
             ctx.restoreGState()
 
-            // Official IS emblem crest ghosted softly in the far-left darkness (matching crimsonsolitaire showroom)
             ctx.saveGState()
-            ctx.setAlpha(0.09)
-            let crestRect = CGRect(x: -36, y: 66, width: 380, height: 350)
-            drawCGImage(ctx, tv.logoImage, in: crestRect)
+            ctx.setAlpha(0.07)
+            drawCGImage(ctx, tv.logoImage, in: CGRect(x: 780, y: 78, width: 360, height: 332))
             ctx.restoreGState()
         }
 
-        // Deep obsidian radial vignette keeping edges pitch black
+        // Deep obsidian radial vignette spotlight centered on the middle showcase
         let cs = CGColorSpaceCreateDeviceRGB()
         if let grad = CGGradient(
             colorsSpace: cs,
             colors: [
-                CGColor(red: 0.02, green: 0.02, blue: 0.025, alpha: 0.15),
-                CGColor(red: 0.015, green: 0.015, blue: 0.018, alpha: 0.82),
-                CGColor(red: 0.01, green: 0.01, blue: 0.012, alpha: 0.96)
+                CGColor(red: 0.02, green: 0.02, blue: 0.024, alpha: 0.12),
+                CGColor(red: 0.014, green: 0.014, blue: 0.018, alpha: 0.78),
+                CGColor(red: 0.008, green: 0.008, blue: 0.010, alpha: 0.96)
             ] as CFArray,
-            locations: [0.0, 0.65, 1.0]
+            locations: [0.0, 0.56, 1.0]
         ) {
             ctx.drawRadialGradient(
                 grad,
-                startCenter: CGPoint(x: 960, y: 240),
-                startRadius: 120,
-                endCenter: CGPoint(x: 960, y: 240),
-                endRadius: 1080,
+                startCenter: CGPoint(x: 960, y: 250),
+                startRadius: 90,
+                endCenter: CGPoint(x: 960, y: 250),
+                endRadius: 1020,
                 options: [.drawsAfterEndLocation]
             )
         }
 
-        // Subtle atmospheric mist at bottom edge
-        if let mist = CGGradient(
-            colorsSpace: cs,
-            colors: [
-                CGColor(red: 0.14, green: 0.13, blue: 0.12, alpha: 0.0),
-                CGColor(red: 0.14, green: 0.13, blue: 0.12, alpha: 0.12)
-            ] as CFArray,
-            locations: [0.0, 1.0]
-        ) {
-            ctx.drawLinearGradient(mist, start: CGPoint(x: 0, y: 380), end: CGPoint(x: 0, y: 480), options: [])
+        // Subtle horizontal museum gallery rail line behind the sliding track
+        Draw.line(ctx, from: CGPoint(x: 48, y: 258), to: CGPoint(x: 1872, y: 258),
+                  color: CGColor(red: 0.76, green: 0.64, blue: 0.42, alpha: 0.10), width: 1.0)
+    }
+
+    // MARK: - 2. Official Showroom Header
+
+    private func drawShowroomHeader(_ ctx: CGContext, relic: ArknightsRelicAsset.RelicItem, index: Int, total: Int) {
+        let goldLine = CGColor(red: 0.58, green: 0.48, blue: 0.32, alpha: 0.46)
+        let goldBright = CGColor(red: 0.80, green: 0.67, blue: 0.45, alpha: 0.86)
+        let ivory = CGColor(red: 0.93, green: 0.91, blue: 0.87, alpha: 0.96)
+
+        let cy: CGFloat = 28.0
+        Draw.line(ctx, from: CGPoint(x: 56, y: cy), to: CGPoint(x: 826, y: cy), color: goldLine, width: 1.0)
+        Draw.line(ctx, from: CGPoint(x: 1094, y: cy), to: CGPoint(x: 1864, y: cy), color: goldLine, width: 1.0)
+        drawDiamond(ctx, cx: 836, cy: cy, r: 3.0, color: goldBright)
+        drawDiamond(ctx, cx: 1084, cy: cy, r: 3.0, color: goldBright)
+
+        Draw.centeredText(ctx, "珍 藏 陈 列 室", cx: 960, y: 15, font: serifFont(size: 20.0, weight: .regular), color: ivory)
+        Draw.centeredText(ctx, "S H O W R O O M", cx: 960, y: 40, font: serifFont(size: 10.5, weight: .regular),
+                          color: CGColor(red: 0.68, green: 0.56, blue: 0.38, alpha: 0.80))
+
+        // Subtle left topic label & right archive counter
+        let topicStr = relic.topicName.isEmpty ? "INTEGRATED STRATEGIES" : relic.topicName
+        Draw.text(ctx, topicStr, x: 56, y: 40, font: serifFont(size: 11.5, weight: .regular),
+                  color: CGColor(red: 0.66, green: 0.58, blue: 0.44, alpha: 0.68))
+
+        let idxStr = String(format: "ARCHIVE  %03d / %03d", index, total)
+        let idxFont = NSFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .medium)
+        let iw = (idxStr as NSString).size(withAttributes: [.font: idxFont]).width
+        Draw.text(ctx, idxStr, x: Int(1864.0 - iw), y: 40, font: idxFont,
+                  color: CGColor(red: 0.66, green: 0.58, blue: 0.44, alpha: 0.68))
+    }
+
+    // MARK: - 3. Center-Magnified Sliding Carousel
+
+    private func drawSlidingCarousel(_ ctx: CGContext, relics: [ArknightsRelicAsset.RelicItem],
+                                     baseIdx: Int, frac: Double, dwellProgress: Double,
+                                     time: Double, reducedMotion: Bool) {
+        struct SlideItem {
+            let relic: ArknightsRelicAsset.RelicItem
+            let itemIdx: Int
+            let rel: Double
+            let focus: CGFloat
+            let cx: CGFloat
+        }
+
+        // Non-linear horizontal spacing so the center hero card gets a wide 760px spotlight,
+        // while ±1 and ±2 sit neatly on the left/right wings and glide smoothly into center!
+        func slotCenterX(for rel: Double) -> CGFloat {
+            let sign: Double = rel >= 0 ? 1.0 : -1.0
+            let a = abs(rel)
+            let offsetPx: Double
+            if a <= 1.0 {
+                // Smoothly expands from center to wing slot 1 at ±555px
+                let ease = sin(a * .pi * 0.5)
+                offsetPx = ease * 555.0
+            } else {
+                // Outer wing slots spaced 235px apart
+                offsetPx = 555.0 + (a - 1.0) * 235.0
+            }
+            return 960.0 + CGFloat(sign * offsetPx)
+        }
+
+        var items: [SlideItem] = []
+        for offset in -3...3 {
+            let rel = Double(offset) - frac
+            let dist = abs(rel)
+            let t = max(0.0, min(1.0, 1.0 - dist / 0.85))
+            let focus = CGFloat(t * t * (3.0 - 2.0 * t))
+            let cx = slotCenterX(for: rel)
+            if cx < -160 || cx > 2080 { continue }
+            let idx = ((baseIdx + offset) % relics.count + relics.count) % relics.count
+            items.append(SlideItem(relic: relics[idx], itemIdx: idx, rel: rel, focus: focus, cx: cx))
+        }
+
+        // Draw far wings first, center spotlight last
+        items.sort { abs($0.rel) > abs($1.rel) }
+
+        for item in items {
+            if item.focus > 0.15 {
+                drawCenterHeroRelic(ctx, relic: item.relic, archiveIdx: item.itemIdx + 1,
+                                    cx: item.cx, focus: item.focus, dwellProgress: dwellProgress,
+                                    time: time, reducedMotion: reducedMotion)
+            } else {
+                drawWingSpecimen(ctx, relic: item.relic, archiveIdx: item.itemIdx + 1,
+                                 cx: item.cx, dist: abs(item.rel))
+            }
         }
     }
 
-    // MARK: - 2. Official Showroom Header (— ✦ 珍藏陈列室 ✦ — / SHOWROOM)
+    private func drawCenterHeroRelic(_ ctx: CGContext, relic: ArknightsRelicAsset.RelicItem,
+                                     archiveIdx: Int, cx: CGFloat, focus: CGFloat,
+                                     dwellProgress: Double, time: Double, reducedMotion: Bool) {
+        ctx.saveGState()
+        ctx.setAlpha(min(1.0, focus * 1.15))
 
-    private func drawShowroomHeader(_ ctx: CGContext, relic: ArknightsRelicAsset.RelicItem) {
-        let goldLine = CGColor(red: 0.56, green: 0.46, blue: 0.30, alpha: 0.48)
-        let goldBright = CGColor(red: 0.78, green: 0.65, blue: 0.44, alpha: 0.82)
-        let ivory = CGColor(red: 0.92, green: 0.90, blue: 0.86, alpha: 0.94)
+        let goldAccent = CGColor(red: 0.84, green: 0.70, blue: 0.44, alpha: 0.92)
+        let goldDim = CGColor(red: 0.76, green: 0.64, blue: 0.42, alpha: 0.46)
 
-        let cy: CGFloat = 28.0
-        // Left & right thin header rules flanking the title
-        Draw.line(ctx, from: CGPoint(x: 642, y: cy), to: CGPoint(x: 1138, y: cy), color: goldLine, width: 1.0)
-        Draw.line(ctx, from: CGPoint(x: 1380, y: cy), to: CGPoint(x: 1876, y: cy), color: goldLine, width: 1.0)
+        // Centered hero composition spans 820px wide: left = 310×310 specimen box, right = 470px clean serif typography
+        let stageW: CGFloat = 820.0
+        let leftX = cx - stageW * 0.5
+        let boxSize: CGFloat = 240.0 + focus * 72.0 // scales up to 312×312 at full focus
+        let boxRect = CGRect(x: leftX, y: 262.0 - boxSize * 0.5, width: boxSize, height: boxSize)
 
-        // Small diamond finials
-        drawDiamond(ctx, cx: 1148, cy: cy, r: 3.0, color: goldBright)
-        drawDiamond(ctx, cx: 1370, cy: cy, r: 3.0, color: goldBright)
-
-        // Serif Chinese title centered over the right showroom matrix (`cx = 1259`)
-        let titleFont = serifFont(size: 20.0, weight: .regular)
-        Draw.centeredText(ctx, "珍 藏 陈 列 室", cx: 1259, y: 15, font: titleFont, color: ivory)
-
-        // Tracked muted antique-gold English subtitle
-        let subFont = serifFont(size: 10.5, weight: .regular)
-        Draw.centeredText(ctx, "S H O W R O O M", cx: 1259, y: 40, font: subFont,
-                          color: CGColor(red: 0.66, green: 0.54, blue: 0.36, alpha: 0.78))
-
-        // Top-left faint topic archive line
-        let topicStr = relic.topicName.isEmpty ? "INTEGRATED STRATEGIES" : relic.topicName
-        Draw.text(ctx, topicStr, x: 48, y: 20, font: serifFont(size: 12.5, weight: .regular),
-                  color: CGColor(red: 0.66, green: 0.56, blue: 0.40, alpha: 0.72))
-        Draw.line(ctx, from: CGPoint(x: 48, y: 42), to: CGPoint(x: 590, y: 42),
-                  color: CGColor(red: 0.56, green: 0.46, blue: 0.30, alpha: 0.25), width: 1.0)
-    }
-
-    // MARK: - 3. Left Focal Museum Alcove
-
-    private func drawFocalAlcove(_ ctx: CGContext, relic: ArknightsRelicAsset.RelicItem,
-                                 archiveNumber: Int, totalCount: Int,
-                                 time: Double, reducedMotion: Bool) {
-        let goldAccent = CGColor(red: 0.76, green: 0.62, blue: 0.40, alpha: 0.90)
-        let faintBracket = CGColor(red: 0.74, green: 0.61, blue: 0.40, alpha: 0.52)
-
-        // Subtle vertical divider separating focal alcove from the matrix
-        Draw.line(ctx, from: CGPoint(x: 616, y: 66), to: CGPoint(x: 616, y: 442),
-                  color: CGColor(red: 1.0, green: 0.96, blue: 0.88, alpha: 0.08), width: 1.0)
-
-        // Specimen stage (bare icon framed only by 1px L-brackets, zero filled box)
-        let boxRect = CGRect(x: 48, y: 74, width: 214, height: 214)
-        drawCornerBrackets(ctx, rect: boxRect, arm: 12, color: faintBracket, width: 1.0)
-
-        // Soft gallery spotlight behind specimen
+        // Soft warm spotlight halo behind the oversized bare specimen
         let cs = CGColorSpaceCreateDeviceRGB()
         if let spot = CGGradient(
             colorsSpace: cs,
             colors: [
-                CGColor(red: 0.86, green: 0.74, blue: 0.50, alpha: 0.16),
-                CGColor(red: 0.86, green: 0.74, blue: 0.50, alpha: 0.0)
+                CGColor(red: 0.88, green: 0.74, blue: 0.46, alpha: 0.22 * focus),
+                CGColor(red: 0.88, green: 0.74, blue: 0.46, alpha: 0.0)
             ] as CFArray,
             locations: [0.0, 1.0]
         ) {
-            ctx.drawRadialGradient(
-                spot,
-                startCenter: CGPoint(x: boxRect.midX, y: boxRect.midY),
-                startRadius: 8,
-                endCenter: CGPoint(x: boxRect.midX, y: boxRect.midY),
-                endRadius: 112,
-                options: []
-            )
+            ctx.drawRadialGradient(spot,
+                                   startCenter: CGPoint(x: boxRect.midX, y: boxRect.midY),
+                                   startRadius: 16,
+                                   endCenter: CGPoint(x: boxRect.midX, y: boxRect.midY),
+                                   endRadius: boxSize * 0.58, options: [])
         }
 
-        // Archive index in top-left corner of the bracket (matching official 145/146 style)
-        let idxStr = String(format: "%03d", archiveNumber)
-        Draw.text(ctx, idxStr, x: Int(boxRect.minX + 8), y: Int(boxRect.minY + 6),
-                  font: .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular),
-                  color: CGColor(red: 0.62, green: 0.58, blue: 0.52, alpha: 0.62))
+        // Ultra-subtle rotating museum astrolabe ring behind specimen
+        ctx.saveGState()
+        ctx.translateBy(x: boxRect.midX, y: boxRect.midY)
+        if !reducedMotion {
+            ctx.rotate(by: CGFloat(time * 0.08))
+        }
+        ctx.setStrokeColor(CGColor(red: 0.82, green: 0.69, blue: 0.44, alpha: 0.16 * focus))
+        ctx.setLineWidth(1.0)
+        ctx.setLineDash(phase: 0, lengths: [4, 8])
+        ctx.addEllipse(in: CGRect(x: -124, y: -124, width: 248, height: 248))
+        ctx.strokePath()
+        ctx.restoreGState()
 
-        // Bare levitating specimen icon
-        let bobY: CGFloat = reducedMotion ? 0.0 : CGFloat(sin(time * 1.4)) * 3.5
-        let iconSide: CGFloat = 166.0
-        let iconRect = CGRect(
+        // Crisp 1px antique-gold corner L-brackets (zero filled box)
+        drawCornerBrackets(ctx, rect: boxRect, arm: 16, color: goldAccent, width: 1.4)
+
+        // Top-left 3-digit archive number
+        let numStr = String(format: "%03d", archiveIdx)
+        Draw.text(ctx, numStr, x: Int(boxRect.minX + 12), y: Int(boxRect.minY + 10),
+                  font: .monospacedDigitSystemFont(ofSize: 14.0, weight: .medium),
+                  color: goldAccent)
+
+        // Oversized 268×268 bare levitating relic specimen — crystal clear from across the desk!
+        let bobY: CGFloat = reducedMotion ? 0.0 : CGFloat(sin(time * 1.45)) * 4.0
+        let iconSide: CGFloat = boxSize * 0.84
+        drawCGImage(ctx, relic.iconImage, in: CGRect(
             x: boxRect.midX - iconSide * 0.5,
             y: boxRect.midY - iconSide * 0.5 + bobY,
-            width: iconSide,
-            height: iconSide
-        )
-        drawCGImage(ctx, relic.iconImage, in: iconRect)
+            width: iconSide, height: iconSide
+        ))
 
-        // Right column of focal alcove: Typography only (clean, airy, museum label)
-        let tx = 286
-        let maxW: CGFloat = 304.0
+        // Right-side typography block (fades in smoothly when near center)
+        if focus > 0.35 {
+            let textAlpha = min(1.0, (focus - 0.35) / 0.55)
+            ctx.saveGState()
+            ctx.setAlpha(textAlpha)
 
-        Draw.text(ctx, "ARCHIVE NO. \(idxStr) / \(String(format: "%03d", totalCount))",
-                  x: tx, y: 78,
-                  font: .monospacedSystemFont(ofSize: 10.5, weight: .medium),
-                  color: CGColor(red: 0.64, green: 0.54, blue: 0.38, alpha: 0.76))
+            let tx = Int(boxRect.maxX + 34.0)
+            let maxW: CGFloat = 468.0
 
-        let nameFont = serifFont(size: 26.0, weight: .semibold)
-        Draw.text(ctx, ArknightsMusicRenderer.truncate(relic.name, maxWidth: maxW, font: nameFont),
-                  x: tx, y: 104, font: nameFont,
-                  color: CGColor(red: 0.95, green: 0.93, blue: 0.89, alpha: 0.98))
+            // Subtle eyebrow with archive number
+            Draw.text(ctx, "RELIC SPECIMEN  //  NO.\(numStr)", x: tx, y: 112,
+                      font: .monospacedSystemFont(ofSize: 11.5, weight: .semibold),
+                      color: goldDim)
 
-        // Thin horizontal gold hairline under title
-        Draw.line(ctx, from: CGPoint(x: CGFloat(tx), y: 146), to: CGPoint(x: CGFloat(tx) + 86, y: 146),
-                  color: goldAccent, width: 1.2)
+            // Large Serif Chinese Name
+            let titleFont = serifFont(size: 36.0, weight: .semibold)
+            Draw.text(ctx, ArknightsMusicRenderer.truncate(relic.name, maxWidth: maxW, font: titleFont),
+                      x: tx, y: 138, font: titleFont,
+                      color: CGColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 0.98))
 
-        // Usage / effect lines (clean multi-line wrapped)
-        let usageFont = NSFont.systemFont(ofSize: 13.5, weight: .medium)
-        let usageLines = wrapText(relic.usage, maxWidth: maxW, font: usageFont, maxLines: 4)
-        for (i, line) in usageLines.enumerated() {
-            Draw.text(ctx, line, x: tx, y: 160 + i * 22, font: usageFont,
-                      color: CGColor(red: 0.86, green: 0.78, blue: 0.62, alpha: 0.92))
+            // Antique gold hairline rule
+            Draw.line(ctx, from: CGPoint(x: CGFloat(tx), y: 192), to: CGPoint(x: CGFloat(tx) + 120, y: 192),
+                      color: goldAccent, width: 1.4)
+
+            // Crisp readable effect text
+            let usageFont = NSFont.systemFont(ofSize: 16.0, weight: .medium)
+            let usageLines = wrapText(relic.usage, maxWidth: maxW, font: usageFont, maxLines: 3)
+            for (i, line) in usageLines.enumerated() {
+                Draw.text(ctx, line, x: tx, y: 210 + i * 26, font: usageFont,
+                          color: CGColor(red: 0.90, green: 0.80, blue: 0.58, alpha: 0.96))
+            }
+
+            // Flavor lore quote below
+            let loreTopY = 304
+            Draw.line(ctx, from: CGPoint(x: CGFloat(tx), y: CGFloat(loreTopY - 12)),
+                      to: CGPoint(x: CGFloat(tx) + maxW, y: CGFloat(loreTopY - 12)),
+                      color: CGColor(red: 1.0, green: 0.95, blue: 0.86, alpha: 0.09), width: 1.0)
+
+            let loreFont = serifFont(size: 13.5, weight: .regular)
+            let loreLines = wrapText("“\(relic.lore)”", maxWidth: maxW, font: loreFont, maxLines: 3)
+            for (i, line) in loreLines.enumerated() {
+                Draw.text(ctx, line, x: tx, y: loreTopY + i * 24, font: loreFont,
+                          color: CGColor(red: 0.64, green: 0.62, blue: 0.58, alpha: 0.82))
+            }
+
+            // Minimalist dwell progress hairline under text
+            let barY: CGFloat = 408.0
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.08))
+            ctx.fill(CGRect(x: CGFloat(tx), y: barY, width: 220, height: 2))
+            ctx.setFillColor(goldAccent)
+            ctx.fill(CGRect(x: CGFloat(tx), y: barY, width: 220 * CGFloat(dwellProgress), height: 2))
+
+            ctx.restoreGState()
         }
 
-        // Bottom lore inscription spanning full left alcove width (`x: 48 .. 590`)
-        Draw.line(ctx, from: CGPoint(x: 48, y: 314), to: CGPoint(x: 590, y: 314),
-                  color: CGColor(red: 1.0, green: 0.95, blue: 0.85, alpha: 0.10), width: 1.0)
-
-        let loreFont = serifFont(size: 13.0, weight: .regular)
-        let loreLines = wrapText("“\(relic.lore)”", maxWidth: 542.0, font: loreFont, maxLines: 4)
-        for (i, line) in loreLines.enumerated() {
-            Draw.text(ctx, line, x: 48, y: 332 + i * 24, font: loreFont,
-                      color: CGColor(red: 0.62, green: 0.60, blue: 0.56, alpha: 0.78))
-        }
+        ctx.restoreGState()
     }
 
-    // MARK: - 4. Right Showroom Matrix (Pure 1px Corner-Bracketed Grid, Zero Filled Cards)
+    private func drawWingSpecimen(_ ctx: CGContext, relic: ArknightsRelicAsset.RelicItem,
+                                  archiveIdx: Int, cx: CGFloat, dist: Double) {
+        let scale = CGFloat(max(0.72, 1.0 - max(0.0, dist - 1.0) * 0.16))
+        let cellW: CGFloat = 196.0 * scale
+        let cellH: CGFloat = 216.0 * scale
+        let rect = CGRect(x: cx - cellW * 0.5, y: 262.0 - cellH * 0.5, width: cellW, height: cellH)
+        let alpha = CGFloat(max(0.24, 0.72 - max(0.0, dist - 1.0) * 0.24))
 
-    private func drawShowroomMatrix(_ ctx: CGContext, relics: [ArknightsRelicAsset.RelicItem],
-                                    focusIdx: Int, dt: Double, speed: Double, time: Double) {
-        // 2 rows × 7 columns visible inside `x: 642 .. 1876`, `y: 66 .. 450`
-        let cellW: CGFloat = 162.0
-        let cellH: CGFloat = 180.0
-        let gapX: CGFloat = 17.0
-        let gapY: CGFloat = 20.0
-        let pitchX = Double(cellW + gapX)
-
-        // Ensure focus column stays gently centered/visible by scrolling smoothly
-        let totalCols = max(1, (relics.count + 1) / 2)
-        let totalCycle = pitchX * Double(totalCols)
-        if totalCols > 7 && speed > 0.1 {
-            // Smoothly follow focus column or continuous slow drift
-            let targetOffset = Double(max(0, (focusIdx / 2) - 2)) * pitchX
-            let diff = targetOffset - scrollOffsetPx
-            if abs(diff) > totalCycle * 0.45 {
-                scrollOffsetPx = targetOffset
-            } else {
-                scrollOffsetPx += diff * min(1.0, dt * 2.4)
-            }
-        } else {
-            scrollOffsetPx = 0.0
-        }
-
-        let matrixRect = CGRect(x: 640, y: 62, width: 1242, height: 394)
         ctx.saveGState()
-        ctx.clip(to: matrixRect)
+        ctx.setAlpha(alpha)
 
-        let firstCol = max(0, Int(floor(scrollOffsetPx / pitchX)))
-        let subOffset = scrollOffsetPx - Double(firstCol) * pitchX
+        // Pure 1px dim corner L-brackets (zero filled card)
+        drawCornerBrackets(ctx, rect: rect, arm: 9,
+                           color: CGColor(red: 0.78, green: 0.72, blue: 0.62, alpha: 0.42), width: 1.0)
 
-        let dimBracket = CGColor(red: 0.76, green: 0.72, blue: 0.66, alpha: 0.18)
-        let activeBracket = CGColor(red: 0.84, green: 0.70, blue: 0.44, alpha: 0.88)
-        let dimIndexCol = CGColor(red: 0.55, green: 0.52, blue: 0.48, alpha: 0.34)
-        let activeIndexCol = CGColor(red: 0.86, green: 0.74, blue: 0.48, alpha: 0.92)
+        let numStr = String(format: "%03d", archiveIdx)
+        Draw.text(ctx, numStr, x: Int(rect.minX + 9), y: Int(rect.minY + 7),
+                  font: .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular),
+                  color: CGColor(red: 0.64, green: 0.60, blue: 0.54, alpha: 0.62))
 
-        for slot in 0..<9 {
-            let colIdx = (firstCol + slot) % totalCols
-            let drawX = CGFloat(642.0 + Double(slot) * pitchX - subOffset)
-            if drawX > 1890 || drawX + cellW < 620 {
-                continue
-            }
+        let iconSide = cellW * 0.72
+        drawCGImage(ctx, relic.iconImage, in: CGRect(
+            x: rect.midX - iconSide * 0.5,
+            y: rect.midY - iconSide * 0.5 - 6,
+            width: iconSide, height: iconSide
+        ))
 
-            for row in 0..<2 {
-                let itemIdx = (colIdx * 2 + row) % relics.count
-                let relic = relics[itemIdx]
-                let isFocused = (itemIdx == focusIdx)
-                let drawY = 66.0 + CGFloat(row) * (cellH + gapY)
-                let cellRect = CGRect(x: drawX, y: drawY, width: cellW, height: cellH)
-
-                // Ultra-faint translucent dark tint ONLY for the focused cell; others are completely bare!
-                if isFocused {
-                    ctx.setFillColor(CGColor(red: 0.80, green: 0.68, blue: 0.44, alpha: 0.06))
-                    ctx.fill(cellRect)
-                }
-
-                // Pure 1px corner L-brackets (exact showroom signature)
-                drawCornerBrackets(ctx, rect: cellRect, arm: isFocused ? 11 : 7,
-                                   color: isFocused ? activeBracket : dimBracket,
-                                   width: isFocused ? 1.4 : 0.9)
-
-                // Top-left faint 3-digit catalog number (`001`, `002`, ...)
-                let numStr = String(format: "%03d", itemIdx + 1)
-                Draw.text(ctx, numStr, x: Int(cellRect.minX + 8), y: Int(cellRect.minY + 6),
-                          font: .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular),
-                          color: isFocused ? activeIndexCol : dimIndexCol)
-
-                // Bare relic icon floating in the center of the cell
-                let iconSide: CGFloat = isFocused ? 124.0 : 114.0
-                let iconRect = CGRect(
-                    x: cellRect.midX - iconSide * 0.5,
-                    y: cellRect.midY - iconSide * 0.5 + 4,
-                    width: iconSide,
-                    height: iconSide
-                )
-                ctx.saveGState()
-                ctx.setAlpha(isFocused ? 1.0 : 0.86)
-                drawCGImage(ctx, relic.iconImage, in: iconRect)
-                ctx.restoreGState()
-            }
-        }
+        let nf = serifFont(size: 13.0 * scale, weight: .regular)
+        Draw.centeredText(ctx, ArknightsMusicRenderer.truncate(relic.name, maxWidth: cellW - 18, font: nf),
+                          cx: Int(rect.midX), y: Int(rect.maxY - 28 * scale), font: nf,
+                          color: CGColor(red: 0.80, green: 0.78, blue: 0.74, alpha: 0.76))
 
         ctx.restoreGState()
     }
@@ -397,13 +424,9 @@ final class ArknightsRelicRenderer {
         ctx.setStrokeColor(color)
         ctx.setLineWidth(width)
         let x0 = rect.minX, x1 = rect.maxX, y0 = rect.minY, y1 = rect.maxY
-        // Top-left
         ctx.move(to: CGPoint(x: x0, y: y0 + arm)); ctx.addLine(to: CGPoint(x: x0, y: y0)); ctx.addLine(to: CGPoint(x: x0 + arm, y: y0))
-        // Top-right
         ctx.move(to: CGPoint(x: x1 - arm, y: y0)); ctx.addLine(to: CGPoint(x: x1, y: y0)); ctx.addLine(to: CGPoint(x: x1, y: y0 + arm))
-        // Bottom-left
         ctx.move(to: CGPoint(x: x0, y: y1 - arm)); ctx.addLine(to: CGPoint(x: x0, y: y1)); ctx.addLine(to: CGPoint(x: x0 + arm, y: y1))
-        // Bottom-right
         ctx.move(to: CGPoint(x: x1 - arm, y: y1)); ctx.addLine(to: CGPoint(x: x1, y: y1)); ctx.addLine(to: CGPoint(x: x1, y: y1 - arm))
         ctx.strokePath()
         ctx.restoreGState()
@@ -440,9 +463,7 @@ final class ArknightsRelicRenderer {
             if w > maxWidth && !cur.isEmpty {
                 lines.append(cur)
                 cur = String(ch)
-                if lines.count >= maxLines {
-                    break
-                }
+                if lines.count >= maxLines { break }
             } else {
                 cur = candidate
             }

@@ -407,8 +407,9 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
 
         let p = AVPlayer(playerItem: item)
         p.isMuted = true
-        // Keep stalling management enabled so AVPlayer automatically resumes after any network hiccup instead of freezing permanently
-        p.automaticallyWaitsToMinimizeStalling = true
+        // Start moving immediately without waiting for a multi-second remote buffer;
+        // stall/loop recovery is handled explicitly via seek completion + watchdog so it never freezes permanently.
+        p.automaticallyWaitsToMinimizeStalling = false
         p.actionAtItemEnd = .none
 
         let obs = NotificationCenter.default.addObserver(
@@ -418,7 +419,7 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
         ) { [weak p] _ in
             guard let p else { return }
             p.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
-                p.play()
+                p.playImmediately(atRate: 1.0)
             }
         }
         return (p, item, output, obs)
@@ -474,7 +475,7 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
         lock.unlock()
 
         // Start prerolling silently so frames are ready immediately when promoted
-        p.play()
+        p.playImmediately(atRate: 1.0)
     }
 
     func preparePlayback(for skin: ArknightsOfficialSkin, actionIndex: Int) {
@@ -517,7 +518,7 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
                 if let oldObs { NotificationCenter.default.removeObserver(oldObs) }
                 oldPlayer?.pause()
                 oldPlayer?.replaceCurrentItem(with: nil)
-                promotedP.play()
+                promotedP.playImmediately(atRate: 1.0)
             }
             return
         }
@@ -560,7 +561,7 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
         loopObserver = obs
         lock.unlock()
 
-        p.play()
+        p.playImmediately(atRate: 1.0)
     }
 
     func stopPlayback() {
@@ -638,10 +639,12 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
         }
 
         let itemTime = p.currentTime()
-        // Watchdog: if playback paused unexpectedly while item is ready, kick it back to playing
-        if !reducedMotion && p.timeControlStatus == .paused && p.currentItem?.status == .readyToPlay {
-            DispatchQueue.main.async { [weak p] in
-                p?.play()
+        // Watchdog: if playback stalled/paused after buffer underrun or seek, re-kick immediately
+        if !reducedMotion && p.timeControlStatus != .playing && p.currentItem?.status == .readyToPlay {
+            if let curItem = p.currentItem, curItem.isPlaybackLikelyToKeepUp || !curItem.loadedTimeRanges.isEmpty {
+                DispatchQueue.main.async { [weak p] in
+                    p?.playImmediately(atRate: 1.0)
+                }
             }
         }
         if itemTime.isValid && !itemTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: itemTime) {

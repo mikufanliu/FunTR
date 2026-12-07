@@ -1,13 +1,14 @@
-// ArknightsMaterialRenderer.swift — 1920 × 480 Official Arknights Industrial Engineering Schematic (罗德岛极简工业材料图纸)
+// ArknightsMaterialRenderer.swift — 1920 × 480 Rhodes Island Industrial Synthesis Chamber Pipeline (罗德岛极简工业加工反应舱)
 //
-// Redesigned around Hypergryph's restrained industrial graphic design (zero glowing rounded boxes):
-//   · Matte obsidian drafting board with ultra-fine 1px architectural coordinate lines & crosshair ticks
-//   · Mode 1 (`.synthesisBlueprint`):
-//       - Left Specimen Stage (`x: 56 .. 580`): oversized bare 240×240 material icon inside crisp 1px L-brackets,
-//         subtle tier color accent bar, oversized title, monospace ID & concise usage/description
-//       - Right Orthogonal Synthesis Schematic (`x: 630 .. 1864`): clean 1px right-angle CAD tree
-//         (`DIRECT SYNTHESIS` → `BASE RAW MATERIALS`) with bare icons + crisp `×N` counts, zero colored pills
-//   · Mode 2 (`.curioGrid`): Showroom-style 2-row × 7-column pure 1px L-bracketed material specimen matrix
+// Combines the restrained Hypergryph industrial graphic design (matte obsidian, 1px CAD lines, hard 45° chamfers,
+// zero plastic neon cards) with a genuine animated Workshop Synthesis Pipeline that feels alive:
+//   · Stage 01 (Left `x: 56..490`): Raw Extraction Feeder Slots — crisp 1px corner-bracketed raw materials
+//     with live energy pulses travelling out along orthogonal conduits
+//   · Stage 02 (Center `x: 560..1010`): Intermediate Refining Chamber — chamfered matte-slate reaction vessel
+//     with animated vertical scan pulse, direct component slots, and animated conduit stream feeding the core
+//   · Stage 03 (Right `x: 1090..1864`): Master Synthesis Reactor Core — rotating dual-ring precision gyroscope
+//     housing the oversized bare T5/T4 material specimen, live synthesis telemetry (`LMD / MOOD / PROGRESS`),
+//     crisp title, usage & lore
 //
 // @author liuyuxiang
 
@@ -17,7 +18,7 @@ import Foundation
 
 final class ArknightsMaterialRenderer {
     enum LayoutMode: String, CaseIterable, Identifiable, Sendable {
-        case synthesisBlueprint = "极简工业合成图纸 (左侧大图特写 + 右侧1px正交树)"
+        case synthesisBlueprint = "工业加工反应舱流水线 (原料供给 ➔ 精炼腔 ➔ 合成核心)"
         case curioGrid          = "高阶材料陈列矩阵 (双排无框角标矩阵)"
 
         var id: String { rawValue }
@@ -111,23 +112,23 @@ final class ArknightsMaterialRenderer {
         guard !activeMaterials.isEmpty else { return }
 
         if Self.layoutMode == .synthesisBlueprint {
-            drawIndustrialSchematic(ctx, materials: activeMaterials, dt: dt, time: time, reducedMotion: reducedMotion)
+            drawSynthesisChamberPipeline(ctx, materials: activeMaterials, dt: dt, time: time, reducedMotion: reducedMotion)
         } else {
             drawSpecimenMatrix(ctx, materials: activeMaterials, dt: dt, time: time, reducedMotion: reducedMotion)
         }
     }
 
-    // MARK: - 1. Mode 1: Minimalist Industrial Engineering Schematic
+    // MARK: - 1. Mode 1: Industrial Synthesis Chamber Pipeline (Stage 01 Raw -> Stage 02 Refining -> Stage 03 Master Core)
 
-    private func drawIndustrialSchematic(_ ctx: CGContext, materials: [ArknightsMaterialAsset.MaterialNode],
-                                         dt: Double, time: Double, reducedMotion: Bool) {
+    private func drawSynthesisChamberPipeline(_ ctx: CGContext, materials: [ArknightsMaterialAsset.MaterialNode],
+                                              dt: Double, time: Double, reducedMotion: Bool) {
         let craftable = materials.filter { !$0.directIngredients.isEmpty }
         let items = craftable.isEmpty ? materials : craftable
 
         let speed = reducedMotion ? 0.0 : Self.scrollSpeedPtsPerSec
         let prevIdx = Int(floor(cycleCursor))
         if items.count > 1 && speed > 0.1 {
-            let nextCursor = cycleCursor + dt * (speed / 200.0)
+            let nextCursor = cycleCursor + dt * (speed / 210.0)
             if Int(floor(nextCursor)) != prevIdx {
                 completedUnitCount += 1
             }
@@ -141,97 +142,7 @@ final class ArknightsMaterialRenderer {
 
         drawDraftingBackdrop(ctx, product: product, index: baseIdx + 1, total: items.count, accent: accent)
 
-        // Left Specimen Stage (`x: 56 .. 640`)
-        let boxRect = CGRect(x: 56, y: 74, width: 256, height: 256)
-        drawCornerBrackets(ctx, rect: boxRect, arm: 14, color: accent.copy(alpha: 0.72) ?? accent, width: 1.2)
-
-        // Subtle engineering crosshair behind specimen
-        let crossCol = CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.07)
-        Draw.line(ctx, from: CGPoint(x: boxRect.minX + 18, y: boxRect.midY), to: CGPoint(x: boxRect.maxX - 18, y: boxRect.midY), color: crossCol, width: 1.0)
-        Draw.line(ctx, from: CGPoint(x: boxRect.midX, y: boxRect.minY + 18), to: CGPoint(x: boxRect.midX, y: boxRect.maxY - 18), color: crossCol, width: 1.0)
-
-        // Subtle radial sheen behind bare icon
-        let cs = CGColorSpaceCreateDeviceRGB()
-        if let glow = CGGradient(
-            colorsSpace: cs,
-            colors: [accent.copy(alpha: 0.18) ?? accent, accent.copy(alpha: 0.0) ?? accent] as CFArray,
-            locations: [0.0, 1.0]
-        ) {
-            ctx.drawRadialGradient(glow,
-                                   startCenter: CGPoint(x: boxRect.midX, y: boxRect.midY),
-                                   startRadius: 12,
-                                   endCenter: CGPoint(x: boxRect.midX, y: boxRect.midY),
-                                   endRadius: 125, options: [])
-        }
-
-        // Top-left ID inside stage
-        Draw.text(ctx, "T\(product.tier) // \(product.id)",
-                  x: Int(boxRect.minX + 10), y: Int(boxRect.minY + 8),
-                  font: .monospacedSystemFont(ofSize: 11.0, weight: .semibold),
-                  color: accent)
-
-        // Bare oversized material icon
-        let bobY: CGFloat = reducedMotion ? 0.0 : CGFloat(sin(time * 1.4)) * 3.0
-        let iconSide: CGFloat = 196.0
-        drawCGImage(ctx, product.iconImage, in: CGRect(
-            x: boxRect.midX - iconSide * 0.5,
-            y: boxRect.midY - iconSide * 0.5 + bobY,
-            width: iconSide, height: iconSide
-        ))
-
-        // Progress hairline along bottom of specimen box
-        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.08))
-        ctx.fill(CGRect(x: boxRect.minX, y: boxRect.maxY - 2, width: boxRect.width, height: 2))
-        ctx.setFillColor(accent)
-        ctx.fill(CGRect(x: boxRect.minX, y: boxRect.maxY - 2, width: boxRect.width * CGFloat(phase), height: 2))
-
-        // Typography beside specimen (`x: 342 .. 740`)
-        let tx = 342
-        let textW: CGFloat = 390.0
-        Draw.text(ctx, product.category.uppercased(), x: tx, y: 78,
-                  font: .monospacedSystemFont(ofSize: 11.5, weight: .semibold), color: accent)
-
-        let nameFont = NSFont.systemFont(ofSize: 34.0, weight: .heavy)
-        Draw.text(ctx, ArknightsMusicRenderer.truncate(product.name, maxWidth: textW, font: nameFont),
-                  x: tx, y: 104, font: nameFont,
-                  color: CGColor(red: 0.96, green: 0.97, blue: 0.98, alpha: 0.98))
-
-        Draw.line(ctx, from: CGPoint(x: CGFloat(tx), y: 156), to: CGPoint(x: CGFloat(tx) + 96, y: 156),
-                  color: accent, width: 1.5)
-
-        // Workshop cost telemetry (minimal monospace line)
-        let costLine = "LMD \(product.workshopCostGold)   ·   MOOD -\(product.moodCost)"
-        Draw.text(ctx, costLine, x: tx, y: 170,
-                  font: .monospacedSystemFont(ofSize: 12.0, weight: .medium),
-                  color: CGColor(red: 0.72, green: 0.75, blue: 0.80, alpha: 0.84))
-
-        // Clean usage lines
-        let usageFont = NSFont.systemFont(ofSize: 13.5, weight: .medium)
-        let usageLines = wrapText(product.usage, maxWidth: textW, font: usageFont, maxLines: 4)
-        for (i, line) in usageLines.enumerated() {
-            Draw.text(ctx, line, x: tx, y: 204 + i * 22, font: usageFont,
-                      color: CGColor(red: 0.86, green: 0.88, blue: 0.92, alpha: 0.90))
-        }
-
-        // Bottom lore across left section (`x: 56 .. 730`)
-        Draw.line(ctx, from: CGPoint(x: 56, y: 356), to: CGPoint(x: 730, y: 356),
-                  color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.08), width: 1.0)
-        let loreFont = serifFont(size: 13.0, weight: .regular)
-        let loreLines = wrapText(product.description, maxWidth: 674.0, font: loreFont, maxLines: 3)
-        for (i, line) in loreLines.enumerated() {
-            Draw.text(ctx, line, x: 56, y: 372 + i * 23, font: loreFont,
-                      color: CGColor(red: 0.60, green: 0.63, blue: 0.68, alpha: 0.78))
-        }
-
-        // Vertical architectural divider (`x = 768`)
-        Draw.line(ctx, from: CGPoint(x: 768, y: 66), to: CGPoint(x: 768, y: 448),
-                  color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.09), width: 1.0)
-
-        // Right Side: Orthogonal Synthesis Schematic (`x: 806 .. 1864`)
-        drawOrthogonalSynthesisTree(ctx, product: product, accent: accent)
-    }
-
-    private func drawOrthogonalSynthesisTree(_ ctx: CGContext, product: ArknightsMaterialAsset.MaterialNode, accent: CGColor) {
+        // Resolve direct ingredients & base raw materials
         let directNodes: [AggregatedIngredient] = product.directIngredients.compactMap { ref in
             guard let node = ArknightsMaterialAsset.node(for: ref.itemId) else { return nil }
             return AggregatedIngredient(node: node, totalCount: ref.count)
@@ -257,107 +168,324 @@ final class ArknightsMaterialRenderer {
 
         let hasTwoStages = !rawList.isEmpty
 
-        // Column headers
-        Draw.text(ctx, "STAGE 01 // DIRECT COMPONENTS (直接配方)", x: 806, y: 74,
-                  font: .monospacedSystemFont(ofSize: 11.0, weight: .semibold),
-                  color: CGColor(red: 0.68, green: 0.72, blue: 0.78, alpha: 0.76))
+        // --- STAGE 01: Raw Material Feeder Bay (`x: 56 .. 488`) ---
+        let stage1Rect = CGRect(x: 56, y: 70, width: hasTwoStages ? 430 : 480, height: 376)
+        drawChamberFrame(ctx, rect: stage1Rect, tag: hasTwoStages ? "01 // RAW EXTRACTION" : "01 // DIRECT FEEDER",
+                         subtag: hasTwoStages ? "底层原料供给" : "直接合成原料",
+                         accent: CGColor(red: 0.36, green: 0.78, blue: 0.96, alpha: 0.85))
 
+        let stage1Items = hasTwoStages ? Array(rawList.prefix(6)) : directNodes
+        drawFeederGrid(ctx, items: stage1Items, inside: stage1Rect, accent: accent)
+
+        // --- STAGE 02: Intermediate Refining Chamber (when 3-stage T5) OR Animated Synthesis Conduit ---
+        let reactorLeftX: CGFloat
         if hasTwoStages {
-            Draw.text(ctx, "STAGE 02 // BASE RAW MATERIALS (底层原料总计)", x: 1356, y: 74,
-                      font: .monospacedSystemFont(ofSize: 11.0, weight: .semibold),
-                      color: CGColor(red: 0.68, green: 0.72, blue: 0.78, alpha: 0.76))
+            // Animated energy conduit from Stage 01 -> Stage 02
+            drawAnimatedConduit(ctx, fromX: stage1Rect.maxX, toX: 546, y: 258,
+                                accent: CGColor(red: 0.48, green: 0.76, blue: 0.96, alpha: 0.92),
+                                time: time, reducedMotion: reducedMotion)
+
+            let stage2Rect = CGRect(x: 546, y: 70, width: 420, height: 376)
+            drawChamberFrame(ctx, rect: stage2Rect, tag: "02 // REFINING CHAMBER",
+                             subtag: "中阶精炼反应腔",
+                             accent: CGColor(red: 0.74, green: 0.58, blue: 0.94, alpha: 0.88))
+
+            // Subtle animated vertical scanline inside the refining chamber
+            if !reducedMotion {
+                let scanY = stage2Rect.minY + 42 + CGFloat((time * 52.0).truncatingRemainder(dividingBy: Double(stage2Rect.height - 60)))
+                Draw.line(ctx, from: CGPoint(x: stage2Rect.minX + 8, y: scanY),
+                          to: CGPoint(x: stage2Rect.maxX - 8, y: scanY),
+                          color: CGColor(red: 0.74, green: 0.58, blue: 0.94, alpha: 0.22), width: 1.5)
+            }
+
+            drawDirectRefiningColumn(ctx, items: directNodes, inside: stage2Rect, accent: accent)
+
+            // Animated energy conduit from Stage 02 -> Stage 03 Master Reactor
+            drawAnimatedConduit(ctx, fromX: stage2Rect.maxX, toX: 1036, y: 258,
+                                accent: accent, time: time + 0.45, reducedMotion: reducedMotion)
+            reactorLeftX = 1036
+        } else {
+            // 2-stage formula: wider animated conduit straight into the Master Reactor
+            drawAnimatedConduit(ctx, fromX: stage1Rect.maxX, toX: 676, y: 258,
+                                accent: accent, time: time, reducedMotion: reducedMotion)
+            reactorLeftX = 676
         }
 
-        // Draw Direct Ingredients column (`x: 806 .. 1270`)
-        let col1X: CGFloat = 806.0
-        let col1W: CGFloat = hasTwoStages ? 450.0 : 960.0
-        let directCount = max(1, directNodes.count)
-        let rowSpacing = min(116.0, 332.0 / CGFloat(directCount))
-        let startY = 264.0 - CGFloat(directCount - 1) * rowSpacing * 0.5
+        // --- STAGE 03: Master Synthesis Reactor Core (`x: reactorLeftX .. 1864`) ---
+        let stage3Rect = CGRect(x: reactorLeftX, y: 70, width: 1864.0 - reactorLeftX, height: 376)
+        drawChamberFrame(ctx, rect: stage3Rect, tag: hasTwoStages ? "03 // MASTER SYNTHESIS CORE" : "02 // MASTER SYNTHESIS CORE",
+                         subtag: "罗德岛加工站终极合成舱",
+                         accent: accent, highlighted: true)
 
-        let wireCol = CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.16)
-        let busX: CGFloat = col1X + col1W + 38.0
+        drawMasterReactorCore(ctx, product: product, inside: stage3Rect,
+                              accent: accent, phase: phase, time: time, reducedMotion: reducedMotion)
+    }
 
-        var rowCentersY: [CGFloat] = []
-        for (i, item) in directNodes.enumerated() {
-            let cy = startY + CGFloat(i) * rowSpacing
-            rowCentersY.append(cy)
-            let tierCol = tierAccent(item.node.tier)
-            let cellRect = CGRect(x: col1X, y: cy - 42, width: col1W, height: 84)
+    private func drawChamberFrame(_ ctx: CGContext, rect: CGRect, tag: String, subtag: String,
+                                  accent: CGColor, highlighted: Bool = false) {
+        // Hard 45° chamfered industrial vessel polygon (zero rounded corners!)
+        let cut: CGFloat = 14.0
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: rect.minX + cut, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - cut))
+        path.addLine(to: CGPoint(x: rect.maxX - cut, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + cut))
+        path.closeSubpath()
 
-            // Pure 1px corner brackets, zero filled card
-            drawCornerBrackets(ctx, rect: cellRect, arm: 8, color: tierCol.copy(alpha: 0.52) ?? tierCol, width: 1.0)
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.setFillColor(highlighted
+                         ? CGColor(red: 0.055, green: 0.060, blue: 0.070, alpha: 0.90)
+                         : CGColor(red: 0.042, green: 0.046, blue: 0.054, alpha: 0.82))
+        ctx.fillPath()
 
-            // Bare icon
+        ctx.addPath(path)
+        ctx.setStrokeColor(highlighted ? (accent.copy(alpha: 0.42) ?? accent) : CGColor(red: 1, green: 1, blue: 1, alpha: 0.11))
+        ctx.setLineWidth(highlighted ? 1.2 : 1.0)
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        // Top chamber header strip
+        Draw.line(ctx, from: CGPoint(x: rect.minX + 1, y: rect.minY + 34),
+                  to: CGPoint(x: rect.maxX - 1, y: rect.minY + 34),
+                  color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.08), width: 1.0)
+
+        // Small solid accent indicator square
+        ctx.setFillColor(accent)
+        ctx.fill(CGRect(x: rect.minX + 16, y: rect.minY + 13, width: 6, height: 6))
+
+        Draw.text(ctx, tag, x: Int(rect.minX + 28), y: Int(rect.minY + 10),
+                  font: .monospacedSystemFont(ofSize: 10.5, weight: .bold), color: accent)
+
+        let subFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
+        let sw = (subtag as NSString).size(withAttributes: [.font: subFont]).width
+        Draw.text(ctx, subtag, x: Int(rect.maxX - sw - 14), y: Int(rect.minY + 10),
+                  font: subFont, color: CGColor(red: 0.64, green: 0.68, blue: 0.74, alpha: 0.72))
+    }
+
+    private func drawFeederGrid(_ ctx: CGContext, items: [AggregatedIngredient], inside rect: CGRect, accent: CGColor) {
+        let count = max(1, items.count)
+        let cols = count <= 3 ? 1 : 2
+        let rows = (count + cols - 1) / cols
+        let padX: CGFloat = 18.0
+        let padTop: CGFloat = 50.0
+        let gapX: CGFloat = 14.0
+        let gapY: CGFloat = 14.0
+        let cellW = (rect.width - padX * 2 - CGFloat(cols - 1) * gapX) / CGFloat(cols)
+        let cellH = min(94.0, (rect.height - padTop - 22.0 - CGFloat(rows - 1) * gapY) / CGFloat(rows))
+        let totalGridH = CGFloat(rows) * cellH + CGFloat(rows - 1) * gapY
+        let startY = rect.minY + 36.0 + (rect.height - 36.0 - totalGridH) * 0.5
+
+        for (i, item) in items.enumerated() {
+            let col = i % cols
+            let row = i / cols
+            let cx = rect.minX + padX + CGFloat(col) * (cellW + gapX)
+            let cy = startY + CGFloat(row) * (cellH + gapY)
+            let cellRect = CGRect(x: cx, y: cy, width: cellW, height: cellH)
+            let tCol = tierAccent(item.node.tier)
+
+            drawCornerBrackets(ctx, rect: cellRect, arm: 6, color: tCol.copy(alpha: 0.45) ?? tCol, width: 1.0)
+
+            let iconSize: CGFloat = cols == 1 ? 66.0 : 54.0
+            drawCGImage(ctx, item.node.iconImage, in: CGRect(
+                x: cellRect.minX + 10, y: cellRect.midY - iconSize * 0.5, width: iconSize, height: iconSize
+            ))
+
+            let tx = Int(cellRect.minX + iconSize + 18)
+            let nameW = cellW - iconSize - 64
+            let nf = NSFont.systemFont(ofSize: cols == 1 ? 16.5 : 13.5, weight: .semibold)
+            Draw.text(ctx, ArknightsMusicRenderer.truncate(item.node.name, maxWidth: nameW, font: nf),
+                      x: tx, y: Int(cellRect.midY - 18), font: nf,
+                      color: CGColor(red: 0.92, green: 0.94, blue: 0.97, alpha: 0.94))
+            Draw.text(ctx, "T\(item.node.tier) // \(item.node.id)",
+                      x: tx, y: Int(cellRect.midY + 6),
+                      font: .monospacedSystemFont(ofSize: 10.0, weight: .medium),
+                      color: tCol.copy(alpha: 0.80) ?? tCol)
+
+            let qStr = "×\(item.totalCount)"
+            let qf = NSFont.monospacedDigitSystemFont(ofSize: cols == 1 ? 24.0 : 18.0, weight: .bold)
+            let qw = (qStr as NSString).size(withAttributes: [.font: qf]).width
+            Draw.text(ctx, qStr, x: Int(cellRect.maxX - qw - 12), y: Int(cellRect.midY - (cols == 1 ? 14 : 11)),
+                      font: qf, color: CGColor(red: 0.94, green: 0.96, blue: 0.98, alpha: 0.96))
+        }
+    }
+
+    private func drawDirectRefiningColumn(_ ctx: CGContext, items: [AggregatedIngredient], inside rect: CGRect, accent: CGColor) {
+        let count = max(1, items.count)
+        let padX: CGFloat = 20.0
+        let gapY: CGFloat = 16.0
+        let cellW = rect.width - padX * 2
+        let cellH = min(92.0, (rect.height - 64.0 - CGFloat(count - 1) * gapY) / CGFloat(count))
+        let totalH = CGFloat(count) * cellH + CGFloat(count - 1) * gapY
+        let startY = rect.minY + 36.0 + (rect.height - 36.0 - totalH) * 0.5
+
+        for (i, item) in items.enumerated() {
+            let cy = startY + CGFloat(i) * (cellH + gapY)
+            let cellRect = CGRect(x: rect.minX + padX, y: cy, width: cellW, height: cellH)
+            let tCol = tierAccent(item.node.tier)
+
+            // Subtle dark recessed slot
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.025))
+            ctx.fill(cellRect)
+            drawCornerBrackets(ctx, rect: cellRect, arm: 8, color: tCol.copy(alpha: 0.65) ?? tCol, width: 1.1)
+
             drawCGImage(ctx, item.node.iconImage, in: CGRect(x: cellRect.minX + 12, y: cellRect.midY - 34, width: 68, height: 68))
 
-            // Name + tier tag
-            let nameFont = NSFont.systemFont(ofSize: 18.0, weight: .bold)
-            Draw.text(ctx, ArknightsMusicRenderer.truncate(item.node.name, maxWidth: col1W - 170, font: nameFont),
-                      x: Int(cellRect.minX + 94), y: Int(cellRect.minY + 18), font: nameFont,
-                      color: CGColor(red: 0.94, green: 0.96, blue: 0.98, alpha: 0.96))
-            Draw.text(ctx, "TIER \(item.node.tier)  //  ID-\(item.node.id)",
-                      x: Int(cellRect.minX + 94), y: Int(cellRect.minY + 46),
+            let nf = NSFont.systemFont(ofSize: 17.5, weight: .bold)
+            Draw.text(ctx, ArknightsMusicRenderer.truncate(item.node.name, maxWidth: cellW - 156, font: nf),
+                      x: Int(cellRect.minX + 92), y: Int(cellRect.midY - 20), font: nf,
+                      color: CGColor(red: 0.95, green: 0.96, blue: 0.98, alpha: 0.96))
+            Draw.text(ctx, "REFINED T\(item.node.tier)  ·  \(item.node.id)",
+                      x: Int(cellRect.minX + 92), y: Int(cellRect.midY + 6),
                       font: .monospacedSystemFont(ofSize: 10.5, weight: .medium),
-                      color: tierCol.copy(alpha: 0.85) ?? tierCol)
+                      color: tCol.copy(alpha: 0.85) ?? tCol)
 
-            // Crisp monospace quantity at right
-            let qtyStr = "×\(item.totalCount)"
-            let qtyFont = NSFont.monospacedDigitSystemFont(ofSize: 26.0, weight: .heavy)
-            let qw = (qtyStr as NSString).size(withAttributes: [.font: qtyFont]).width
-            Draw.text(ctx, qtyStr, x: Int(cellRect.maxX - qw - 18), y: Int(cellRect.midY - 16),
-                      font: qtyFont, color: accent)
+            let qStr = "×\(item.totalCount)"
+            let qf = NSFont.monospacedDigitSystemFont(ofSize: 24.0, weight: .heavy)
+            let qw = (qStr as NSString).size(withAttributes: [.font: qf]).width
+            Draw.text(ctx, qStr, x: Int(cellRect.maxX - qw - 14), y: Int(cellRect.midY - 14),
+                      font: qf, color: accent)
+        }
+    }
 
-            // Orthogonal CAD leader line to bus
-            if hasTwoStages {
-                Draw.line(ctx, from: CGPoint(x: cellRect.maxX, y: cy), to: CGPoint(x: busX, y: cy), color: wireCol, width: 1.0)
-            }
+    private func drawAnimatedConduit(_ ctx: CGContext, fromX: CGFloat, toX: CGFloat, y: CGFloat,
+                                     accent: CGColor, time: Double, reducedMotion: Bool) {
+        // Dual parallel 1px industrial pipe rails
+        let pipeCol = CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.14)
+        Draw.line(ctx, from: CGPoint(x: fromX, y: y - 7), to: CGPoint(x: toX, y: y - 7), color: pipeCol, width: 1.0)
+        Draw.line(ctx, from: CGPoint(x: fromX, y: y + 7), to: CGPoint(x: toX, y: y + 7), color: pipeCol, width: 1.0)
+        Draw.line(ctx, from: CGPoint(x: fromX, y: y), to: CGPoint(x: toX, y: y),
+                  color: accent.copy(alpha: 0.30) ?? accent, width: 1.2)
+
+        // Crisp chevron arrow in the middle
+        let midX = (fromX + toX) * 0.5
+        ctx.saveGState()
+        ctx.setStrokeColor(accent.copy(alpha: 0.78) ?? accent)
+        ctx.setLineWidth(1.5)
+        ctx.move(to: CGPoint(x: midX - 5, y: y - 5))
+        ctx.addLine(to: CGPoint(x: midX + 3, y: y))
+        ctx.addLine(to: CGPoint(x: midX - 5, y: y + 5))
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        // Animated luminous synthesis energy packet travelling left -> right along the conduit
+        if !reducedMotion {
+            let span = max(10.0, toX - fromX)
+            let frac = CGFloat((time * 0.85).truncatingRemainder(dividingBy: 1.0))
+            let px = fromX + frac * span
+            let pulseW: CGFloat = min(26.0, span * 0.35)
+            ctx.setFillColor(accent)
+            ctx.fill(CGRect(x: max(fromX, px - pulseW * 0.5), y: y - 1.5, width: pulseW, height: 3.0))
+        }
+    }
+
+    private func drawMasterReactorCore(_ ctx: CGContext, product: ArknightsMaterialAsset.MaterialNode,
+                                       inside rect: CGRect, accent: CGColor, phase: Double,
+                                       time: Double, reducedMotion: Bool) {
+        // Left half of Stage 03: Rotating Precision Gyroscope Chamber housing the bare oversized material
+        let coreCX = rect.minX + 168.0
+        let coreCY = rect.minY + 206.0
+
+        // Soft core illumination
+        let cs = CGColorSpaceCreateDeviceRGB()
+        if let glow = CGGradient(
+            colorsSpace: cs,
+            colors: [accent.copy(alpha: 0.24) ?? accent, accent.copy(alpha: 0.0) ?? accent] as CFArray,
+            locations: [0.0, 1.0]
+        ) {
+            ctx.drawRadialGradient(glow, startCenter: CGPoint(x: coreCX, y: coreCY), startRadius: 10,
+                                   endCenter: CGPoint(x: coreCX, y: coreCY), endRadius: 138, options: [])
         }
 
-        // Draw Orthogonal Bus + Stage 02 Raw Materials Grid (`x: 1356 .. 1864`)
-        if hasTwoStages {
-            if let minY = rowCentersY.min(), let maxY = rowCentersY.max() {
-                Draw.line(ctx, from: CGPoint(x: busX, y: minY), to: CGPoint(x: busX, y: maxY), color: wireCol, width: 1.0)
-                let midBusY = (minY + maxY) * 0.5
-                Draw.line(ctx, from: CGPoint(x: busX, y: midBusY), to: CGPoint(x: 1350, y: midBusY), color: accent.copy(alpha: 0.55) ?? accent, width: 1.2)
-            }
+        // Precision crosshair ticks
+        let tickCol = CGColor(red: 1, green: 1, blue: 1, alpha: 0.12)
+        Draw.line(ctx, from: CGPoint(x: coreCX - 134, y: coreCY), to: CGPoint(x: coreCX - 114, y: coreCY), color: tickCol, width: 1.0)
+        Draw.line(ctx, from: CGPoint(x: coreCX + 114, y: coreCY), to: CGPoint(x: coreCX + 134, y: coreCY), color: tickCol, width: 1.0)
+        Draw.line(ctx, from: CGPoint(x: coreCX, y: coreCY - 134), to: CGPoint(x: coreCX, y: coreCY - 114), color: tickCol, width: 1.0)
+        Draw.line(ctx, from: CGPoint(x: coreCX, y: coreCY + 114), to: CGPoint(x: coreCX, y: coreCY + 134), color: tickCol, width: 1.0)
 
-            let rawCols = 2
-            let rCellW: CGFloat = 244.0
-            let rCellH: CGFloat = 82.0
-            let rGapX: CGFloat = 18.0
-            let rGapY: CGFloat = 14.0
-            let maxShow = min(8, rawList.count)
-            let rowsUsed = (maxShow + 1) / 2
-            let gridH = CGFloat(rowsUsed) * rCellH + CGFloat(max(0, rowsUsed - 1)) * rGapY
-            let gridTopY = 264.0 - gridH * 0.5
+        // Outer rotating dashed synthesis ring
+        ctx.saveGState()
+        ctx.translateBy(x: coreCX, y: coreCY)
+        if !reducedMotion { ctx.rotate(by: CGFloat(time * 0.22)) }
+        ctx.setStrokeColor(accent.copy(alpha: 0.45) ?? accent)
+        ctx.setLineWidth(1.2)
+        ctx.setLineDash(phase: 0, lengths: [10, 6, 3, 6])
+        ctx.addEllipse(in: CGRect(x: -116, y: -116, width: 232, height: 232))
+        ctx.strokePath()
+        ctx.restoreGState()
 
-            for i in 0..<maxShow {
-                let item = rawList[i]
-                let col = i % rawCols
-                let row = i / rawCols
-                let rx = 1356.0 + CGFloat(col) * (rCellW + rGapX)
-                let ry = gridTopY + CGFloat(row) * (rCellH + rGapY)
-                let rect = CGRect(x: rx, y: ry, width: rCellW, height: rCellH)
-                let tierCol = tierAccent(item.node.tier)
+        // Inner counter-rotating arc ring
+        ctx.saveGState()
+        ctx.translateBy(x: coreCX, y: coreCY)
+        if !reducedMotion { ctx.rotate(by: CGFloat(-time * 0.35)) }
+        ctx.setStrokeColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.22))
+        ctx.setLineWidth(1.5)
+        ctx.addArc(center: .zero, radius: 98, startAngle: 0.2, endAngle: 1.4, clockwise: false)
+        ctx.strokePath()
+        ctx.addArc(center: .zero, radius: 98, startAngle: .pi + 0.2, endAngle: .pi + 1.4, clockwise: false)
+        ctx.strokePath()
+        ctx.restoreGState()
 
-                drawCornerBrackets(ctx, rect: rect, arm: 6, color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.18), width: 0.9)
-                drawCGImage(ctx, item.node.iconImage, in: CGRect(x: rect.minX + 10, y: rect.midY - 27, width: 54, height: 54))
+        // Oversized levitating master product icon
+        let bobY: CGFloat = reducedMotion ? 0.0 : CGFloat(sin(time * 1.6)) * 4.0
+        let iconSide: CGFloat = 176.0
+        drawCGImage(ctx, product.iconImage, in: CGRect(
+            x: coreCX - iconSide * 0.5, y: coreCY - iconSide * 0.5 + bobY,
+            width: iconSide, height: iconSide
+        ))
 
-                let nf = NSFont.systemFont(ofSize: 14.0, weight: .semibold)
-                Draw.text(ctx, ArknightsMusicRenderer.truncate(item.node.name, maxWidth: 118, font: nf),
-                          x: Int(rect.minX + 74), y: Int(rect.minY + 18), font: nf,
-                          color: CGColor(red: 0.90, green: 0.92, blue: 0.95, alpha: 0.92))
-                Draw.text(ctx, "T\(item.node.tier)", x: Int(rect.minX + 74), y: Int(rect.minY + 42),
-                          font: .monospacedSystemFont(ofSize: 10.5, weight: .medium), color: tierCol)
+        // Right half of Stage 03: Crisp Industrial Spec Sheet
+        let tx = Int(rect.minX + 336.0)
+        let textW = max(240.0, rect.maxX - CGFloat(tx) - 26.0)
 
-                let qStr = "×\(item.totalCount)"
-                let qf = NSFont.monospacedDigitSystemFont(ofSize: 20.0, weight: .bold)
-                let qw = (qStr as NSString).size(withAttributes: [.font: qf]).width
-                Draw.text(ctx, qStr, x: Int(rect.maxX - qw - 12), y: Int(rect.midY - 12),
-                          font: qf, color: CGColor(red: 0.92, green: 0.94, blue: 0.96, alpha: 0.94))
-            }
+        Draw.text(ctx, "TIER \(product.tier)  //  \(product.category)",
+                  x: tx, y: Int(rect.minY + 56),
+                  font: .monospacedSystemFont(ofSize: 11.5, weight: .bold), color: accent)
+
+        let nameFont = NSFont.systemFont(ofSize: 34.0, weight: .heavy)
+        Draw.text(ctx, ArknightsMusicRenderer.truncate(product.name, maxWidth: textW, font: nameFont),
+                  x: tx, y: Int(rect.minY + 80), font: nameFont,
+                  color: CGColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 0.98))
+
+        Draw.line(ctx, from: CGPoint(x: CGFloat(tx), y: rect.minY + 130),
+                  to: CGPoint(x: CGFloat(tx) + 110, y: rect.minY + 130),
+                  color: accent, width: 1.5)
+
+        // Workshop synthesis telemetry line
+        let costLine = "SYNTHESIS COST:  LMD \(product.workshopCostGold)   ·   MOOD -\(product.moodCost)   ·   ID-\(product.id)"
+        Draw.text(ctx, ArknightsMusicRenderer.truncate(costLine, maxWidth: textW, font: .monospacedSystemFont(ofSize: 11.0, weight: .medium)),
+                  x: tx, y: Int(rect.minY + 144),
+                  font: .monospacedSystemFont(ofSize: 11.0, weight: .medium),
+                  color: CGColor(red: 0.72, green: 0.76, blue: 0.82, alpha: 0.86))
+
+        let usageFont = NSFont.systemFont(ofSize: 14.0, weight: .medium)
+        let usageLines = wrapText(product.usage, maxWidth: textW, font: usageFont, maxLines: 3)
+        for (i, line) in usageLines.enumerated() {
+            Draw.text(ctx, line, x: tx, y: Int(rect.minY + 174) + i * 22, font: usageFont,
+                      color: CGColor(red: 0.88, green: 0.90, blue: 0.94, alpha: 0.92))
         }
+
+        // Subtle divider + lore quote
+        let loreY = Int(rect.minY + 258)
+        Draw.line(ctx, from: CGPoint(x: CGFloat(tx), y: CGFloat(loreY - 10)),
+                  to: CGPoint(x: CGFloat(tx) + textW, y: CGFloat(loreY - 10)),
+                  color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.08), width: 1.0)
+        let loreFont = serifFont(size: 13.0, weight: .regular)
+        let loreLines = wrapText(product.description, maxWidth: textW, font: loreFont, maxLines: 3)
+        for (i, line) in loreLines.enumerated() {
+            Draw.text(ctx, line, x: tx, y: loreY + i * 22, font: loreFont,
+                      color: CGColor(red: 0.60, green: 0.64, blue: 0.70, alpha: 0.80))
+        }
+
+        // Bottom synthesis cycle progress bar
+        let barY = rect.maxY - 22.0
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.08))
+        ctx.fill(CGRect(x: CGFloat(tx), y: barY, width: textW, height: 3))
+        ctx.setFillColor(accent)
+        ctx.fill(CGRect(x: CGFloat(tx), y: barY, width: textW * CGFloat(phase), height: 3))
     }
 
     // MARK: - 2. Mode 2: Showroom Specimen Matrix (Zero Filled Cards)
@@ -425,10 +553,10 @@ final class ArknightsMaterialRenderer {
     private func drawDraftingBackdrop(_ ctx: CGContext, product: ArknightsMaterialAsset.MaterialNode,
                                       index: Int, total: Int, accent: CGColor) {
         let fullRect = CGRect(x: 0, y: 0, width: 1920, height: 480)
-        ctx.setFillColor(CGColor(red: 0.030, green: 0.034, blue: 0.040, alpha: 1.0))
+        ctx.setFillColor(CGColor(red: 0.028, green: 0.032, blue: 0.038, alpha: 1.0))
         ctx.fill(fullRect)
 
-        // Subtle 1px drafting grid (64px pitch, very faint)
+        // Subtle 1px drafting grid (64px pitch)
         ctx.saveGState()
         ctx.setStrokeColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.032))
         ctx.setLineWidth(1.0)
@@ -441,33 +569,28 @@ final class ArknightsMaterialRenderer {
         ctx.strokePath()
         ctx.restoreGState()
 
-        // Giant low-contrast watermark tier mark
-        Draw.text(ctx, "T\(product.tier)", x: 1620, y: 240,
-                  font: .systemFont(ofSize: 220, weight: .black),
-                  color: CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.025))
-
         // Crisp top architectural header rule
         Draw.line(ctx, from: CGPoint(x: 56, y: 40), to: CGPoint(x: 1864, y: 40),
                   color: CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.10), width: 1.0)
         ctx.setFillColor(accent)
         ctx.fill(CGRect(x: 56, y: 39, width: 42, height: 2))
 
-        Draw.text(ctx, "ENGINEERING WORKSHOP  //  罗德岛材料合成图纸",
+        Draw.text(ctx, "RHODES ISLAND WORKSHOP  //  工业合成加工反应舱",
                   x: 56, y: 16,
                   font: .monospacedSystemFont(ofSize: 11.5, weight: .medium),
                   color: CGColor(red: 0.72, green: 0.75, blue: 0.80, alpha: 0.78))
 
-        let serialStr = String(format: "%02d / %02d", index, total)
-        Draw.text(ctx, serialStr, x: 1806, y: 16,
-                  font: .monospacedDigitSystemFont(ofSize: 12.0, weight: .semibold),
-                  color: accent)
+        let serialStr = String(format: "FORMULA  %02d / %02d", index, total)
+        let sf = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        let sw = (serialStr as NSString).size(withAttributes: [.font: sf]).width
+        Draw.text(ctx, serialStr, x: Int(1864.0 - sw), y: 16, font: sf, color: accent)
     }
 
     private func tierAccent(_ tier: Int) -> CGColor {
         switch tier {
         case 5:  return CGColor(red: 0.90, green: 0.72, blue: 0.34, alpha: 0.95)
-        case 4:  return CGColor(red: 0.72, green: 0.58, blue: 0.92, alpha: 0.95)
-        default: return CGColor(red: 0.30, green: 0.76, blue: 0.96, alpha: 0.95)
+        case 4:  return CGColor(red: 0.74, green: 0.58, blue: 0.94, alpha: 0.95)
+        default: return CGColor(red: 0.32, green: 0.78, blue: 0.96, alpha: 0.95)
         }
     }
 
