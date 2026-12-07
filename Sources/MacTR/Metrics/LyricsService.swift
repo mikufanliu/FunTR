@@ -19,6 +19,8 @@ struct LyricContext: Sendable {
     let previous: String?
     let current: String
     let next: String?
+    /// 0.0 ... 1.0 progressive karaoke fill ratio within the current lyric line.
+    let progress: Double
 }
 
 final class LyricsService: @unchecked Sendable {
@@ -67,9 +69,9 @@ final class LyricsService: @unchecked Sendable {
             return nil
         }
 
-        // Slight +0.25s lead so the displayed line flips right on the vocal beat.
-        let elapsed = track.currentElapsed(at: now) + 0.25
-        return Self.context(in: lines, at: elapsed)
+        // Slight +0.15s lead so the sweep aligns naturally with the vocal beat.
+        let elapsed = track.currentElapsed(at: now) + 0.15
+        return Self.context(in: lines, at: elapsed, trackDuration: track.duration)
     }
 
     /// Convenience accessor returning just the active line text.
@@ -306,13 +308,13 @@ final class LyricsService: @unchecked Sendable {
         return result
     }
 
-    static func context(in lines: [LyricLine], at elapsed: Double) -> LyricContext? {
+    static func context(in lines: [LyricLine], at elapsed: Double, trackDuration: Double = 0) -> LyricContext? {
         guard !lines.isEmpty else { return nil }
         if elapsed < lines[0].time {
-            // Before vocal enters, preview the first two lines if within 6 seconds
+            // Before vocal enters, preview the first two lines if within 6 seconds (0% sweep)
             if lines[0].time - elapsed <= 6.0 {
                 let nextLine = lines.count > 1 ? lines[1].text : nil
-                return LyricContext(previous: nil, current: lines[0].text, next: nextLine)
+                return LyricContext(previous: nil, current: lines[0].text, next: nextLine, progress: 0.0)
             }
             return nil
         }
@@ -330,7 +332,21 @@ final class LyricsService: @unchecked Sendable {
         }
         let prevLine = best > 0 ? lines[best - 1].text : nil
         let nextLine = (best + 1 < lines.count) ? lines[best + 1].text : nil
-        return LyricContext(previous: prevLine, current: lines[best].text, next: nextLine)
+
+        let startT = lines[best].time
+        let rawSpan: Double
+        if best + 1 < lines.count {
+            rawSpan = max(0.6, lines[best + 1].time - startT)
+        } else if trackDuration > startT + 0.6 {
+            rawSpan = min(10.0, trackDuration - startT)
+        } else {
+            rawSpan = 4.5
+        }
+        // Cap instrumental-gap tail so a 30s interlude doesn't crawl across one short line
+        let effectiveSpan = min(rawSpan, 10.0)
+        let prog = max(0.0, min(1.0, (elapsed - startT) / effectiveSpan))
+
+        return LyricContext(previous: prevLine, current: lines[best].text, next: nextLine, progress: prog)
     }
 
     // MARK: - Helpers

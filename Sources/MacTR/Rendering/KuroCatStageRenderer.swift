@@ -249,7 +249,7 @@ final class KuroCatStageRenderer {
         }
     }
 
-    // MARK: - 4. Left Physical Desk Flip Calendar (object on desk, no floating HUD)
+    // MARK: - 4. Left Physical Desk Flip Calendar (gpt-image-2 acrylic prop + perspective-matched text)
 
     private func drawPhysicalDeskCalendar(_ ctx: CGContext, theme: KuroCatDeskTheme,
                                           snap: KuroCatSnapshot, demo: Bool) {
@@ -266,149 +266,100 @@ final class KuroCatStageRenderer {
         let weekday = df.string(from: now)
         let lunarShort = Self.lunarDateString(now)
 
-        // Placed naturally on the left desk surface (right of bookshelf/lamp, left of the cat)
-        let cardW: CGFloat = 216
-        let cardH: CGFloat = 206
-        let cardX: CGFloat = isTokyo ? 310 : 300
-        let cardY: CGFloat = isTokyo ? 236 : 230
-        let pageRect = CGRect(x: cardX, y: cardY, width: cardW, height: cardH)
+        // Placed naturally on the left desk surface (right of bookshelf, left of cat)
+        let calW: CGFloat = 248
+        let calH: CGFloat = 240
+        let calX: CGFloat = isTokyo ? 286 : 276
+        let calY: CGFloat = isTokyo ? 218 : 214
+        let calRect = CGRect(x: calX, y: calY, width: calW, height: calH)
 
-        // 1. Soft grounded contact shadow on the desk surface
+        // 1. Soft grounded contact shadow + subtle cyan/warm desk reflection under the acrylic base
         ctx.saveGState()
-        let shadowRect = CGRect(x: cardX - 18, y: pageRect.maxY - 12, width: cardW + 36, height: 28)
         let cs = CGColorSpaceCreateDeviceRGB()
-        let shCol = CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.62)
+        let shadowRect = CGRect(x: calX + 4, y: calRect.maxY - 26, width: calW - 10, height: 34)
+        let shCol = CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.65)
         let shClear = CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0)
         if let grad = CGGradient(colorsSpace: cs, colors: [shCol, shClear] as CFArray, locations: [0.0, 1.0]) {
             ctx.saveGState()
             ctx.translateBy(x: shadowRect.midX, y: shadowRect.midY)
-            ctx.scaleBy(x: 1.0, y: 0.24)
-            ctx.drawRadialGradient(grad, startCenter: .zero, startRadius: 10,
-                                   endCenter: .zero, endRadius: shadowRect.width * 0.54, options: [])
+            ctx.scaleBy(x: 1.0, y: 0.25)
+            ctx.drawRadialGradient(grad, startCenter: .zero, startRadius: 12,
+                                   endCenter: .zero, endRadius: shadowRect.width * 0.56, options: [])
             ctx.restoreGState()
         }
-        ctx.restoreGState()
-
-        // 2. Triangular easel stand peeking behind bottom & sides
-        let standCol = isTokyo
-            ? CGColor(red: 0.12, green: 0.14, blue: 0.20, alpha: 1.0)
-            : CGColor(red: 0.30, green: 0.21, blue: 0.14, alpha: 1.0)
-        let baseLip = CGRect(x: cardX - 6, y: pageRect.maxY - 10, width: cardW + 12, height: 18)
-        fillRounded(ctx, baseLip, radius: 5, color: standCol)
-        strokeRounded(ctx, baseLip, radius: 5,
-                      color: isTokyo ? CGColor(red: 0.36, green: 0.90, blue: 0.98, alpha: 0.35)
-                                     : CGColor(red: 0.95, green: 0.82, blue: 0.60, alpha: 0.35),
-                      width: 1.2)
-
-        // Stacked paper thickness edges beneath the front page
-        let stack2 = CGRect(x: cardX + 3, y: cardY + 5, width: cardW - 6, height: cardH)
-        fillRounded(ctx, stack2, radius: 10, color: CGColor(red: 0.78, green: 0.77, blue: 0.75, alpha: 0.92))
-        let stack1 = CGRect(x: cardX + 1.5, y: cardY + 2.5, width: cardW - 3, height: cardH)
-        fillRounded(ctx, stack1, radius: 10, color: CGColor(red: 0.86, green: 0.85, blue: 0.82, alpha: 0.96))
-
-        // 3. Front Calendar Paper Card (warm cream paper with subtle ambient tint)
-        let paperTop = isTokyo
-            ? CGColor(red: 0.93, green: 0.95, blue: 0.98, alpha: 0.98)
-            : CGColor(red: 0.98, green: 0.95, blue: 0.89, alpha: 0.99)
-        let paperBot = isTokyo
-            ? CGColor(red: 0.84, green: 0.88, blue: 0.94, alpha: 0.98)
-            : CGColor(red: 0.93, green: 0.88, blue: 0.79, alpha: 0.99)
-        let pagePath = CGPath(roundedRect: pageRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
-        ctx.saveGState()
-        ctx.addPath(pagePath)
-        ctx.clip()
-        if let grad = CGGradient(colorsSpace: cs, colors: [paperTop, paperBot] as CFArray, locations: [0.0, 1.0]) {
-            ctx.drawLinearGradient(grad, start: CGPoint(x: pageRect.minX, y: pageRect.minY),
-                                   end: CGPoint(x: pageRect.minX, y: pageRect.maxY), options: [])
-        }
-
-        // Colored Header Band (Tokyo: deep crimson-indigo; Cafe: warm terracotta red)
-        let headerH: CGFloat = 52
-        let headerRect = CGRect(x: cardX, y: cardY, width: cardW, height: headerH)
-        let hTop = isTokyo
-            ? CGColor(red: 0.14, green: 0.22, blue: 0.36, alpha: 1.0)
-            : CGColor(red: 0.72, green: 0.24, blue: 0.20, alpha: 1.0)
-        let hBot = isTokyo
-            ? CGColor(red: 0.09, green: 0.14, blue: 0.26, alpha: 1.0)
-            : CGColor(red: 0.58, green: 0.18, blue: 0.15, alpha: 1.0)
-        if let hGrad = CGGradient(colorsSpace: cs, colors: [hTop, hBot] as CFArray, locations: [0.0, 1.0]) {
+        let glowCol = isTokyo
+            ? CGColor(red: 0.28, green: 0.90, blue: 0.98, alpha: 0.22)
+            : CGColor(red: 1.0, green: 0.80, blue: 0.44, alpha: 0.20)
+        if let gGrad = CGGradient(colorsSpace: cs, colors: [glowCol, shClear] as CFArray, locations: [0.0, 1.0]) {
             ctx.saveGState()
-            ctx.clip(to: headerRect)
-            ctx.drawLinearGradient(hGrad, start: CGPoint(x: cardX, y: cardY),
-                                   end: CGPoint(x: cardX, y: cardY + headerH), options: [])
+            ctx.translateBy(x: calRect.midX - 6, y: calRect.maxY - 12)
+            ctx.scaleBy(x: 1.0, y: 0.20)
+            ctx.drawRadialGradient(gGrad, startCenter: .zero, startRadius: 8,
+                                   endCenter: .zero, endRadius: calW * 0.58, options: [])
             ctx.restoreGState()
         }
-        // Thin accent rule below header
-        let ruleCol = isTokyo
-            ? CGColor(red: 0.34, green: 0.88, blue: 0.98, alpha: 0.95)
-            : CGColor(red: 0.95, green: 0.78, blue: 0.44, alpha: 0.95)
-        ctx.setFillColor(ruleCol)
-        ctx.fill(CGRect(x: cardX, y: cardY + headerH - 2, width: cardW, height: 2.5))
         ctx.restoreGState()
 
-        // Crisp paper rim highlight
-        strokeRounded(ctx, pageRect, radius: 10,
-                      color: isTokyo ? CGColor(red: 0.62, green: 0.92, blue: 1.0, alpha: 0.45)
-                                     : CGColor(red: 1.0, green: 0.94, blue: 0.82, alpha: 0.55),
-                      width: 1.2)
-
-        // 4. Twin Metallic Spiral Wire Rings at the Top
-        let ringXs: [CGFloat] = [cardX + 44, cardX + cardW - 44]
-        for rx in ringXs {
-            // Punched hole
-            ctx.setFillColor(CGColor(red: 0.05, green: 0.07, blue: 0.12, alpha: 0.90))
-            ctx.fillEllipse(in: CGRect(x: rx - 7, y: cardY + 9, width: 14, height: 14))
-            // Metallic ring loop (double wire)
-            for dx in [-2.8, 2.8] as [CGFloat] {
-                let ringRect = CGRect(x: rx + dx - 2.2, y: cardY - 12, width: 4.4, height: 28)
-                fillRounded(ctx, ringRect, radius: 2.2, color: CGColor(red: 0.86, green: 0.89, blue: 0.94, alpha: 1.0))
-                strokeRounded(ctx, ringRect, radius: 2.2, color: CGColor(red: 0.30, green: 0.34, blue: 0.42, alpha: 0.80), width: 0.8)
-            }
+        // 2. High-detail gpt-image-2 Acrylic Glass Desk Calendar Prop
+        if let calImg = KuroCatCalendarAsset.acrylicCalendar {
+            drawCGImage(ctx, calImg, in: calRect)
         }
 
-        // 5. Typography on the Physical Desk Calendar
-        // Header: "2026 · 12月"
+        // 3. Perspective-aligned Typography rendered directly onto the angled matte-charcoal face plate
+        // Front plate sits in the left ~72% of the acrylic asset, slightly tilted clockwise & sheared to match 3/4 view
+        let faceCX = calX + calW * 0.445
+        let faceCY = calY + calH * 0.505
+        let faceW = calW * 0.60
+
+        ctx.saveGState()
+        ctx.translateBy(x: faceCX, y: faceCY)
+        // Match the 3/4 desk perspective tilt (gentle clockwise slope + slight vertical shear)
+        let persp = CGAffineTransform(a: 0.96, b: 0.115, c: -0.095, d: 0.96, tx: 0, ty: 0)
+        ctx.concatenate(persp)
+
+        let accentCol = isTokyo
+            ? CGColor(red: 0.44, green: 0.94, blue: 1.0, alpha: 0.96)
+            : CGColor(red: 1.0, green: 0.84, blue: 0.50, alpha: 0.96)
+        let brightWhite = CGColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 0.96)
+        let softMuted = CGColor(red: 0.76, green: 0.82, blue: 0.88, alpha: 0.84)
+
+        // Top-left / centered month header just below the twin metallic hinges
         let headerStr = "\(year) · \(month)月"
-        Draw.centeredText(ctx, headerStr, cx: Int(pageRect.midX), y: Int(cardY + 22),
-                          font: .systemFont(ofSize: 18.0, weight: .heavy),
-                          color: CGColor(red: 0.98, green: 0.98, blue: 1.0, alpha: 0.98))
+        Draw.centeredText(ctx, headerStr, cx: 0, y: -56,
+                          font: .systemFont(ofSize: 14.0, weight: .bold), color: accentCol)
 
-        // Giant Day Number ("7" / "25")
-        let inkDark = CGColor(red: 0.11, green: 0.14, blue: 0.20, alpha: 1.0)
-        let accentInk = isTokyo
-            ? CGColor(red: 0.10, green: 0.48, blue: 0.64, alpha: 1.0)
-            : CGColor(red: 0.72, green: 0.24, blue: 0.18, alpha: 1.0)
-        Draw.centeredText(ctx, "\(day)", cx: Int(pageRect.midX), y: Int(cardY + 56),
-                          font: .monospacedDigitSystemFont(ofSize: 72.0, weight: .black), color: inkDark)
+        // Crisp giant Day number (matches the flip clock's bold mechanical digit aesthetic)
+        Draw.centeredText(ctx, "\(day)", cx: 0, y: -42,
+                          font: .monospacedDigitSystemFont(ofSize: 64.0, weight: .heavy), color: brightWhite)
 
-        // Weekday pill / line ("星期一")
-        Draw.centeredText(ctx, weekday, cx: Int(pageRect.midX), y: Int(cardY + 138),
-                          font: .systemFont(ofSize: 18.0, weight: .heavy), color: accentInk)
+        // Subtle horizontal split-flap seam across the middle of the day plate
+        ctx.setFillColor(CGColor(red: 0.03, green: 0.04, blue: 0.06, alpha: 0.45))
+        ctx.fill(CGRect(x: -faceW * 0.46, y: -4, width: faceW * 0.92, height: 1.5))
 
-        // Subtle divider line
-        ctx.setFillColor(CGColor(red: 0.15, green: 0.18, blue: 0.24, alpha: 0.14))
-        ctx.fill(CGRect(x: cardX + 26, y: cardY + 166, width: cardW - 52, height: 1.0))
+        // Weekday
+        Draw.centeredText(ctx, weekday, cx: 0, y: 28,
+                          font: .systemFont(ofSize: 16.0, weight: .bold), color: accentCol)
 
-        // Lunar Calendar ("丙午马年 十月廿八")
-        let lunarFont = NSFont.systemFont(ofSize: 13.5, weight: .bold)
-        Draw.centeredText(ctx, ArknightsMusicRenderer.truncate(lunarShort, maxWidth: cardW - 20, font: lunarFont),
-                          cx: Int(pageRect.midX), y: Int(cardY + 174),
-                          font: lunarFont, color: CGColor(red: 0.28, green: 0.32, blue: 0.38, alpha: 0.92))
+        // Lunar calendar line
+        let lunarFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        Draw.centeredText(ctx, ArknightsMusicRenderer.truncate(lunarShort, maxWidth: faceW, font: lunarFont),
+                          cx: 0, y: 50, font: lunarFont, color: softMuted)
+        ctx.restoreGState()
 
-        // For Cafe theme (no physical flip clock on shelf), tuck a tiny clean digital clock badge above the calendar
+        // For Cafe theme (no physical flip clock on shelf), tuck a compact warm digital clock badge above
         if !isTokyo {
             let tf = DateFormatter()
             tf.dateFormat = "HH:mm"
-            let clockPill = CGRect(x: cardX + 42, y: cardY - 46, width: 132, height: 32)
-            fillRounded(ctx, clockPill, radius: 10, color: CGColor(red: 0.16, green: 0.11, blue: 0.08, alpha: 0.78))
-            strokeRounded(ctx, clockPill, radius: 10, color: CGColor(red: 0.98, green: 0.84, blue: 0.56, alpha: 0.45), width: 1.0)
-            Draw.centeredText(ctx, tf.string(from: now), cx: Int(clockPill.midX), y: Int(clockPill.minY + 4),
-                              font: .monospacedDigitSystemFont(ofSize: 20.0, weight: .heavy),
+            let clockPill = CGRect(x: calX + 48, y: calY - 38, width: 124, height: 30)
+            fillRounded(ctx, clockPill, radius: 9, color: CGColor(red: 0.16, green: 0.11, blue: 0.08, alpha: 0.78))
+            strokeRounded(ctx, clockPill, radius: 9, color: CGColor(red: 0.98, green: 0.84, blue: 0.56, alpha: 0.45), width: 1.0)
+            Draw.centeredText(ctx, tf.string(from: now), cx: Int(clockPill.midX), y: Int(clockPill.minY + 3),
+                              font: .monospacedDigitSystemFont(ofSize: 19.0, weight: .heavy),
                               color: CGColor(red: 0.99, green: 0.96, blue: 0.90, alpha: 1.0))
         }
 
         if snap.needsPermission && !demo {
-            let warnRect = CGRect(x: cardX, y: cardY - 30, width: cardW, height: 22)
+            let warnRect = CGRect(x: calX + 16, y: calY - 26, width: calW - 32, height: 22)
             fillRounded(ctx, warnRect, radius: 6, color: CGColor(red: 0.85, green: 0.26, blue: 0.22, alpha: 0.85))
             Draw.centeredText(ctx, "输入监控需勾选 FunTR", cx: Int(warnRect.midX), y: Int(warnRect.minY + 4),
                               font: .systemFont(ofSize: 11.0, weight: .bold),
@@ -589,19 +540,35 @@ final class KuroCatStageRenderer {
         fillRounded(ctx, pillRect, radius: 14, color: pillBg)
         strokeRounded(ctx, pillRect, radius: 14, color: pillBorder, width: 1.0)
 
-        let mainColor = CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        let unlitColor = CGColor(red: 0.92, green: 0.95, blue: 0.98, alpha: 0.42)
+        let litColor = isTokyo
+            ? CGColor(red: 0.42, green: 0.95, blue: 1.0, alpha: 1.0)
+            : CGColor(red: 1.0, green: 0.84, blue: 0.46, alpha: 1.0)
         let nextColor = isTokyo
-            ? CGColor(red: 0.72, green: 0.94, blue: 1.0, alpha: 0.78)
-            : CGColor(red: 1.0, green: 0.90, blue: 0.70, alpha: 0.80)
+            ? CGColor(red: 0.78, green: 0.88, blue: 0.96, alpha: 0.62)
+            : CGColor(red: 0.96, green: 0.88, blue: 0.76, alpha: 0.64)
         let glowColor = isTokyo
-            ? CGColor(red: 0.20, green: 0.85, blue: 1.0, alpha: 0.45)
-            : CGColor(red: 1.0, green: 0.76, blue: 0.35, alpha: 0.40)
+            ? CGColor(red: 0.22, green: 0.88, blue: 1.0, alpha: 0.55)
+            : CGColor(red: 1.0, green: 0.76, blue: 0.35, alpha: 0.48)
 
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 8, color: glowColor)
         let curY = nextStr.isEmpty ? Int(pillRect.minY + (pillH - curSize) * 0.38) : Int(pillRect.minY + 10 + (30.0 - curSize) * 0.45)
-        Draw.centeredText(ctx, curStr, cx: Int(cx), y: curY, font: curFont, color: mainColor)
+        let textStartX = cx - curW * 0.5
+
+        // Pass 1: Unsung base text (dimmed translucent white)
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.65))
+        Draw.centeredText(ctx, curStr, cx: Int(cx), y: curY, font: curFont, color: unlitColor)
         ctx.restoreGState()
+
+        // Pass 2: Progressive Karaoke Sweep (left-to-right clip fill synced to context.progress)
+        let sweepW = curW * CGFloat(max(0.0, min(1.0, context.progress)))
+        if sweepW > 0.5 {
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: textStartX - 6, y: pillRect.minY, width: sweepW + 6, height: pillRect.height))
+            ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 10, color: glowColor)
+            Draw.centeredText(ctx, curStr, cx: Int(cx), y: curY, font: curFont, color: litColor)
+            ctx.restoreGState()
+        }
 
         if !nextStr.isEmpty {
             ctx.saveGState()
