@@ -373,10 +373,12 @@ final class KuroCatStageRenderer {
                                    live: NowPlayingTrack?, hasLive: Bool, isPlaying: Bool,
                                    time: Double, reducedMotion: Bool) {
         let isTokyo = (theme == .tokyoNeon)
-        // Sits cleanly between the center cat and the right turntable (Tokyo: top-right above turntable; Cafe: mid-right beside lid)
+        let lyrCtx = hasLive ? LyricsService.shared.currentContext(for: live) : nil
+        let hasLyrics = (lyrCtx != nil)
+        // Sits cleanly between the center cat and the right turntable (expands slightly when 3-line lyrics are active)
         let card = isTokyo
-            ? CGRect(x: 1280, y: 34, width: 596, height: 150)
-            : CGRect(x: 1244, y: 34, width: 392, height: 204)
+            ? CGRect(x: 1280, y: 26, width: 596, height: hasLyrics ? 196 : 150)
+            : CGRect(x: 1244, y: 26, width: 392, height: hasLyrics ? 242 : 204)
 
         let cardBg = isTokyo
             ? CGColor(red: 0.06, green: 0.08, blue: 0.14, alpha: 0.78)
@@ -425,7 +427,27 @@ final class KuroCatStageRenderer {
         let subStr = hasLive ? (live!.artist.isEmpty ? live!.album : live!.artist) : "QQ 音乐 / Apple Music 同步"
         let subFont = NSFont.systemFont(ofSize: 13.0, weight: .medium)
         Draw.text(ctx, ArknightsMusicRenderer.truncate(subStr, maxWidth: tw, font: subFont),
-                  x: Int(tx), y: Int(card.minY + (isTokyo ? 72 : 68)), font: subFont, color: muted)
+                  x: Int(tx), y: Int(card.minY + (isTokyo ? 70 : 66)), font: subFont, color: muted)
+
+        if let lc = lyrCtx {
+            let sideF = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+            let curF = NSFont.systemFont(ofSize: 13.0, weight: .bold)
+            let lyrX = isTokyo ? tx : padX
+            let lyrW = isTokyo ? (tw - 84) : (card.width - 36)
+            let baseY = isTokyo ? (card.minY + 90) : (coverRect.maxY + 8)
+            if let prev = lc.previous, !prev.isEmpty {
+                Draw.text(ctx, ArknightsMusicRenderer.truncate(prev, maxWidth: lyrW, font: sideF),
+                          x: Int(lyrX), y: Int(baseY), font: sideF,
+                          color: muted.copy(alpha: 0.48) ?? muted)
+            }
+            Draw.text(ctx, ArknightsMusicRenderer.truncate("♪ \(lc.current)", maxWidth: lyrW, font: curF),
+                      x: Int(lyrX), y: Int(baseY + 17), font: curF, color: accent)
+            if let next = lc.next, !next.isEmpty {
+                Draw.text(ctx, ArknightsMusicRenderer.truncate(next, maxWidth: lyrW, font: sideF),
+                          x: Int(lyrX), y: Int(baseY + 37), font: sideF,
+                          color: muted.copy(alpha: 0.62) ?? muted)
+            }
+        }
 
         // Live EQ mini bars + progress bar
         let barRect = isTokyo

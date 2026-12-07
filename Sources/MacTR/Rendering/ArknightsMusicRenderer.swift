@@ -359,7 +359,7 @@ final class ArknightsMusicRenderer {
         // Source & Live Status Pill (`QQ音乐 · LIVE PLAYING` / `PAUSED`)
         let sourceLabel = "\(track.appName.uppercased()) · \(track.isPlaying ? "LIVE PLAYING" : "PAUSED")"
         let badgeW = min(maxW, max(144.0, (sourceLabel as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11.0, weight: .bold)]).width + 26.0))
-        let badgeRect = CGRect(x: leftX, y: 58, width: badgeW, height: 24)
+        let badgeRect = CGRect(x: leftX, y: 40, width: badgeW, height: 24)
         let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
         ctx.setFillColor(themeBright.copy(alpha: 0.22) ?? themeBright)
         ctx.addPath(badgePath)
@@ -374,7 +374,7 @@ final class ArknightsMusicRenderer {
         // Large Track Title (`34pt heavy`)
         let titleFont = NSFont.systemFont(ofSize: 34.0, weight: .heavy)
         let titleStr = truncateText(track.title, maxWidth: maxW, font: titleFont)
-        Draw.text(ctx, titleStr, x: Int(leftX), y: 98, font: titleFont,
+        Draw.text(ctx, titleStr, x: Int(leftX), y: 74, font: titleFont,
                   color: CGColor(red: 0.99, green: 0.99, blue: 1.0, alpha: 1.0))
 
         // Artist & Album Line (`16pt semibold`)
@@ -388,16 +388,35 @@ final class ArknightsMusicRenderer {
         }
         let artistFont = NSFont.systemFont(ofSize: 16.0, weight: .semibold)
         let artistStr = truncateText(artistLine, maxWidth: maxW, font: artistFont)
-        Draw.text(ctx, artistStr, x: Int(leftX), y: 150, font: artistFont,
+        Draw.text(ctx, artistStr, x: Int(leftX), y: 122, font: artistFont,
                   color: CGColor(red: 0.88, green: 0.91, blue: 0.96, alpha: 0.90))
 
-        // Live Progress Bar + Elapsed / Remaining Timestamps (`y: 236 .. 286`)
+        // Live 3-Line Synced Lyrics (`y: 162 .. 252`: prev dimmed / current highlighted / next preview)
         let nowEpoch = Date().timeIntervalSince1970
+        if let lyrCtx = LyricsService.shared.currentContext(for: track, at: nowEpoch) {
+            let sideFont = NSFont.systemFont(ofSize: 14.0, weight: .medium)
+            let curFont = NSFont.systemFont(ofSize: 18.5, weight: .bold)
+            if let prev = lyrCtx.previous, !prev.isEmpty {
+                Draw.text(ctx, truncateText(prev, maxWidth: maxW, font: sideFont),
+                          x: Int(leftX), y: 164, font: sideFont,
+                          color: CGColor(red: 0.86, green: 0.90, blue: 0.96, alpha: 0.44))
+            }
+            Draw.text(ctx, truncateText("♪  \(lyrCtx.current)", maxWidth: maxW, font: curFont),
+                      x: Int(leftX), y: 190, font: curFont,
+                      color: themeBright.copy(alpha: 0.98) ?? themeBright)
+            if let next = lyrCtx.next, !next.isEmpty {
+                Draw.text(ctx, truncateText(next, maxWidth: maxW, font: sideFont),
+                          x: Int(leftX), y: 222, font: sideFont,
+                          color: CGColor(red: 0.88, green: 0.92, blue: 0.98, alpha: 0.56))
+            }
+        }
+
+        // Live Progress Bar + Elapsed / Remaining Timestamps (`y: 264 .. 308`)
         let elapsed = track.currentElapsed(at: nowEpoch)
         let duration = max(0.0, track.duration)
         let progress = duration > 0.5 ? max(0.0, min(1.0, elapsed / duration)) : 0.0
 
-        let barRect = CGRect(x: leftX, y: 242, width: maxW, height: 9)
+        let barRect = CGRect(x: leftX, y: 268, width: maxW, height: 9)
         let barBgPath = CGPath(roundedRect: barRect, cornerWidth: 4.5, cornerHeight: 4.5, transform: nil)
         ctx.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.16))
         ctx.addPath(barBgPath)
@@ -422,9 +441,9 @@ final class ArknightsMusicRenderer {
         let rightTimeStr = "\(remainStr)  /  \(totalStr)"
         let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold)
         let rightTimeW = (rightTimeStr as NSString).size(withAttributes: [.font: timeFont]).width
-        Draw.text(ctx, elapsedStr, x: Int(leftX), y: 264, font: timeFont,
+        Draw.text(ctx, elapsedStr, x: Int(leftX), y: 288, font: timeFont,
                   color: CGColor(red: 0.94, green: 0.96, blue: 1.0, alpha: 0.92))
-        Draw.text(ctx, rightTimeStr, x: Int(barRect.maxX - rightTimeW), y: 264, font: timeFont,
+        Draw.text(ctx, rightTimeStr, x: Int(barRect.maxX - rightTimeW), y: 288, font: timeFont,
                   color: CGColor(red: 0.85, green: 0.88, blue: 0.94, alpha: 0.78))
 
         // Live Acoustic Waveform Bar (`y: 356 .. 418`)

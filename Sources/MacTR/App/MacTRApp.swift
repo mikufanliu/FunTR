@@ -130,7 +130,9 @@ struct MacTREntry {
             renderer.startMetrics()
             let initSet = DisplaySet.initial()
             if initSet == .arknightsMusic || initSet == .kuroCat {
-                _ = NowPlayingService.shared.fetchOnceSynchronously(timeout: 2.5)
+                if let snapTrack = NowPlayingService.shared.fetchOnceSynchronously(timeout: 2.5) {
+                    LyricsService.shared.prefetchSynchronously(for: snapTrack, timeout: 3.0)
+                }
             }
             guard renderer.waitForFirstFrame() != nil else {
                 renderer.stopMetrics()

@@ -738,6 +738,7 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
         let elapsed = hasLive ? (live?.currentElapsed() ?? 0.0) : 0.0
         let duration = hasLive ? max(0.0, live?.duration ?? 0.0) : 0.0
         let progress = duration > 0.5 ? max(0.0, min(1.0, elapsed / duration)) : 0.0
+        let lyricCtx = hasLive ? LyricsService.shared.currentContext(for: live) : nil
 
         func drawRoundedCover(_ img: CGImage?, in rect: CGRect, radius: CGFloat) {
             guard let img else { return }
@@ -809,40 +810,82 @@ final class MonitorRenderer: FrameRenderer, @unchecked Sendable {
             let tx = coverRect.maxX + 18.0
             let tw = max(80.0, frame.maxX - pad - tx)
             let isTall = frame.height >= 320.0
-            Draw.text(ctx, sourceStr, x: Int(tx), y: Int(coverRect.minY + (isTall ? 14 : 4)),
+            Draw.text(ctx, sourceStr, x: Int(tx), y: Int(coverRect.minY + (isTall ? 8 : 2)),
                       font: .systemFont(ofSize: 11.0, weight: .bold), color: accentCol)
-            let titleFont = NSFont.systemFont(ofSize: isTall ? 26.0 : 20.0, weight: .heavy)
+            let titleFont = NSFont.systemFont(ofSize: isTall ? 25.0 : 18.0, weight: .heavy)
             Draw.text(ctx, ArknightsMusicRenderer.truncate(titleStr, maxWidth: tw, font: titleFont),
-                      x: Int(tx), y: Int(coverRect.minY + (isTall ? 40 : 24)),
+                      x: Int(tx), y: Int(coverRect.minY + (isTall ? 30 : 18)),
                       font: titleFont, color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.98))
-            let subFont = NSFont.systemFont(ofSize: isTall ? 15.0 : 13.0, weight: .medium)
+            let subFont = NSFont.systemFont(ofSize: isTall ? 14.5 : 12.0, weight: .medium)
             Draw.text(ctx, ArknightsMusicRenderer.truncate(subStr, maxWidth: tw, font: subFont),
-                      x: Int(tx), y: Int(coverRect.minY + (isTall ? 78 : 52)),
+                      x: Int(tx), y: Int(coverRect.minY + (isTall ? 64 : 42)),
                       font: subFont, color: CGColor(red: 0.86, green: 0.90, blue: 0.96, alpha: 0.84))
 
-            let barY = isTall ? (coverRect.maxY - 96.0) : (coverRect.maxY - 30.0)
+            if let lc = lyricCtx {
+                let sideF = NSFont.systemFont(ofSize: isTall ? 13.0 : 11.0, weight: .medium)
+                let curF = NSFont.systemFont(ofSize: isTall ? 15.5 : 13.0, weight: .bold)
+                let baseLY = coverRect.minY + (isTall ? 98.0 : 66.0)
+                let step1: CGFloat = isTall ? 22.0 : 17.0
+                let step2: CGFloat = isTall ? 26.0 : 20.0
+                if let prev = lc.previous, !prev.isEmpty {
+                    Draw.text(ctx, ArknightsMusicRenderer.truncate(prev, maxWidth: tw, font: sideF),
+                              x: Int(tx), y: Int(baseLY), font: sideF,
+                              color: CGColor(red: 0.86, green: 0.90, blue: 0.96, alpha: 0.44))
+                }
+                Draw.text(ctx, ArknightsMusicRenderer.truncate("♪ \(lc.current)", maxWidth: tw, font: curF),
+                          x: Int(tx), y: Int(baseLY + step1), font: curF, color: accentCol)
+                if let next = lc.next, !next.isEmpty {
+                    Draw.text(ctx, ArknightsMusicRenderer.truncate(next, maxWidth: tw, font: sideF),
+                              x: Int(tx), y: Int(baseLY + step1 + step2), font: sideF,
+                              color: CGColor(red: 0.88, green: 0.92, blue: 0.98, alpha: 0.56))
+                }
+            }
+
+            let barY = isTall ? (coverRect.maxY - 94.0) : (coverRect.maxY - 28.0)
             drawProgressAndWave(x: tx, y: barY, w: tw, showWave: isTall)
         } else {
             let isCompact = frame.height < 280.0
-            let coverSide = isCompact ? min(frame.width - pad * 2, frame.height * 0.48) : min(frame.width - pad * 2, frame.height * 0.56)
+            let hasLyricSpace = !isCompact && lyricCtx != nil
+            let coverSide = isCompact
+                ? min(frame.width - pad * 2, frame.height * 0.48)
+                : min(frame.width - pad * 2, frame.height * (hasLyricSpace ? 0.44 : 0.56))
             let coverRect = CGRect(x: frame.midX - coverSide * 0.5, y: frame.minY + pad, width: coverSide, height: coverSide)
             drawRoundedCover(coverImg, in: coverRect, radius: 12.0)
 
             let tx = frame.minX + pad
             let tw = frame.width - pad * 2
-            var cy = coverRect.maxY + (isCompact ? 8.0 : 14.0)
+            var cy = coverRect.maxY + (isCompact ? 8.0 : 12.0)
             if !isCompact {
                 Draw.text(ctx, sourceStr, x: Int(tx), y: Int(cy),
                           font: .systemFont(ofSize: 10.5, weight: .bold), color: accentCol)
-                cy += 18.0
+                cy += 17.0
             }
-            let titleFont = NSFont.systemFont(ofSize: isCompact ? 15.0 : 20.0, weight: .heavy)
+            let titleFont = NSFont.systemFont(ofSize: isCompact ? 15.0 : 19.0, weight: .heavy)
             Draw.text(ctx, ArknightsMusicRenderer.truncate(titleStr, maxWidth: tw, font: titleFont),
                       x: Int(tx), y: Int(cy), font: titleFont, color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.98))
-            cy += isCompact ? 20.0 : 28.0
-            let subFont = NSFont.systemFont(ofSize: isCompact ? 11.5 : 13.5, weight: .medium)
+            cy += isCompact ? 20.0 : 25.0
+            let subFont = NSFont.systemFont(ofSize: isCompact ? 11.5 : 13.0, weight: .medium)
             Draw.text(ctx, ArknightsMusicRenderer.truncate(subStr, maxWidth: tw, font: subFont),
                       x: Int(tx), y: Int(cy), font: subFont, color: CGColor(red: 0.86, green: 0.90, blue: 0.96, alpha: 0.84))
+            if !isCompact, let lc = lyricCtx {
+                cy += 22.0
+                let sideF = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+                let curF = NSFont.systemFont(ofSize: 13.0, weight: .bold)
+                if let prev = lc.previous, !prev.isEmpty {
+                    Draw.text(ctx, ArknightsMusicRenderer.truncate(prev, maxWidth: tw, font: sideF),
+                              x: Int(tx), y: Int(cy), font: sideF,
+                              color: CGColor(red: 0.86, green: 0.90, blue: 0.96, alpha: 0.44))
+                }
+                cy += 17.0
+                Draw.text(ctx, ArknightsMusicRenderer.truncate("♪ \(lc.current)", maxWidth: tw, font: curF),
+                          x: Int(tx), y: Int(cy), font: curF, color: accentCol)
+                cy += 19.0
+                if let next = lc.next, !next.isEmpty {
+                    Draw.text(ctx, ArknightsMusicRenderer.truncate(next, maxWidth: tw, font: sideF),
+                              x: Int(tx), y: Int(cy), font: sideF,
+                              color: CGColor(red: 0.88, green: 0.92, blue: 0.98, alpha: 0.56))
+                }
+            }
 
             let barY = frame.maxY - (isCompact ? 34.0 : 44.0)
             drawProgressAndWave(x: tx, y: barY, w: tw, showWave: false)
