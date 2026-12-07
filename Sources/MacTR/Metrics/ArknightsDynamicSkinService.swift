@@ -407,7 +407,8 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
 
         let p = AVPlayer(playerItem: item)
         p.isMuted = true
-        p.automaticallyWaitsToMinimizeStalling = false
+        // Keep stalling management enabled so AVPlayer automatically resumes after any network hiccup instead of freezing permanently
+        p.automaticallyWaitsToMinimizeStalling = true
         p.actionAtItemEnd = .none
 
         let obs = NotificationCenter.default.addObserver(
@@ -415,8 +416,10 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
             object: item,
             queue: .main
         ) { [weak p] _ in
-            p?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
-            p?.play()
+            guard let p else { return }
+            p.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+                p.play()
+            }
         }
         return (p, item, output, obs)
     }
@@ -635,6 +638,12 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
         }
 
         let itemTime = p.currentTime()
+        // Watchdog: if playback paused unexpectedly while item is ready, kick it back to playing
+        if !reducedMotion && p.timeControlStatus == .paused && p.currentItem?.status == .readyToPlay {
+            DispatchQueue.main.async { [weak p] in
+                p?.play()
+            }
+        }
         if itemTime.isValid && !itemTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: itemTime) {
             if let pb = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil) {
                 let ciImg = CIImage(cvPixelBuffer: pb)
