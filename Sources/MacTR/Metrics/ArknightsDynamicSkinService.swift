@@ -45,9 +45,25 @@ struct ArknightsOfficialSkin: Codable, Identifiable, Hashable, Sendable {
         return name.replacingOccurrences(of: "\t", with: " ")
     }
 
-    /// Preferred default action: "标准动作" or first available action.
+    /// Preferred default idle/loop action index:
+    /// 1) "标准"  2) "形态一" / "待机"  3) first non-"入场"/"进场" action  4) 0.
+    /// Prevents intro animations (like 凛御银灰's "入场特效") from looping repeatedly.
+    var preferredLoopActionIndex: Int {
+        if let i = actions.firstIndex(where: { $0.name.contains("标准") }) {
+            return i
+        }
+        if let i = actions.firstIndex(where: { $0.name.contains("形态一") || $0.name.contains("待机") }) {
+            return i
+        }
+        if let i = actions.firstIndex(where: { !$0.name.contains("入场") && !$0.name.contains("进场") }) {
+            return i
+        }
+        return 0
+    }
+
     var primaryAction: ArknightsOfficialAction? {
-        actions.first(where: { $0.name.contains("标准") }) ?? actions.first
+        guard !actions.isEmpty else { return nil }
+        return actions[preferredLoopActionIndex]
     }
 }
 
@@ -135,8 +151,8 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
             lock.unlock()
             return
         }
-        // If we have fresh disk cache (< 24h) and not forceRefresh, use it without hammering API
-        if !forceRefresh && !_catalog.isEmpty,
+        // If we have a complete fresh disk cache (< 24h and >= 50 items) and not forceRefresh, reuse it
+        if !forceRefresh && _catalog.count >= 50,
            let attrs = try? FileManager.default.attributesOfItem(atPath: catalogCacheURL.path),
            let mtime = attrs[.modificationDate] as? Date,
            Date().timeIntervalSince(mtime) < 86400 {
@@ -273,12 +289,16 @@ final class ArknightsDynamicSkinService: @unchecked Sendable {
 
         lock.lock()
         if !collected.isEmpty {
-            _catalog = collected
-            _catalogLoadedFromNetwork = true
-            _lastCatalogError = nil
-            if let encoded = try? JSONEncoder().encode(collected) {
-                try? encoded.write(to: catalogCacheURL, options: .atomic)
+            if collected.count >= _catalog.count {
+                _catalog = collected
             }
+            if maxPages >= 20 {
+                _catalogLoadedFromNetwork = true
+                if let encoded = try? JSONEncoder().encode(_catalog) {
+                    try? encoded.write(to: catalogCacheURL, options: .atomic)
+                }
+            }
+            _lastCatalogError = nil
         } else {
             _lastCatalogError = fetchError ?? "未获取到动态集录数据"
         }

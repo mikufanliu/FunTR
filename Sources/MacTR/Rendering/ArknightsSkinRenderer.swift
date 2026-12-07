@@ -301,23 +301,25 @@ final class ArknightsSkinRenderer {
             activeSkin = pool[officialSkinIndex % pool.count]
         }
 
-        // Determine action index
+        // Determine action index:
+        // - standardOnly: use preferredLoopActionIndex (skips "入场特效"/"入场动作" so intros never loop twice!)
+        // - cycleActions: cycle through non-intro actions, or play intro once if present before switching to loop actions
         let actionIdx: Int
         if Self.actionPolicy == .cycleActions && activeSkin.actions.count > 1 && !reducedMotion {
             let perActionDur = max(8.0, Self.officialSwitchIntervalSec / Double(activeSkin.actions.count))
             actionIdx = Int(officialElapsed / perActionDur) % activeSkin.actions.count
         } else {
-            actionIdx = activeSkin.actions.firstIndex(where: { $0.name.contains("标准") }) ?? 0
+            actionIdx = activeSkin.preferredLoopActionIndex
         }
 
         service.preparePlayback(for: activeSkin, actionIndex: actionIdx)
 
-        // Prewarm next skin's AVPlayer + local MP4 cache 6s ahead so switches are 0-delay instant
+        // Prewarm next skin's AVPlayer + local MP4 cache 7s ahead so switches are 0-delay instant
         if pool.count > 1 && pinned == "auto" {
             let nextSkin = pool[(officialSkinIndex + 1) % pool.count]
             let interval = Self.officialSwitchIntervalSec
             if interval > 1.0 && (interval - officialElapsed) <= 7.0 {
-                let nextActIdx = nextSkin.actions.firstIndex(where: { $0.name.contains("标准") }) ?? 0
+                let nextActIdx = nextSkin.preferredLoopActionIndex
                 service.prewarmNext(skin: nextSkin, actionIndex: nextActIdx)
             } else {
                 service.prefetchStill(for: nextSkin)
