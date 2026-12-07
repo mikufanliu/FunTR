@@ -128,113 +128,124 @@ final class KuroCatStageRenderer {
         }
     }
 
-    // MARK: - 1b. Living Window Weather for Ghibli Cafe (Rain Intensity + Clearing Sunbeams)
+    // MARK: - 1b. Living Window Weather for Ghibli Cafe (Visible Rain Intensity + Clearing Sunbeams)
 
     private func drawCafeWindowWeather(_ ctx: CGContext, time: Double) {
-        // 120-second organic weather cycle:
-        //   0.00 .. 0.30 : light cozy drizzle
-        //   0.30 .. 0.55 : heavier rainstorm with faster diagonal streaks + subtle cool tint
-        //   0.55 .. 0.72 : rain easing, clouds parting
-        //   0.72 .. 1.00 : warm golden sunbeams streaming through the window + floating golden dust motes
-        let phase = (time.truncatingRemainder(dividingBy: 120.0)) / 120.0
+        // 48-second organic weather cycle so you can clearly see weather shifts:
+        //   0.00 .. 0.30 : cozy steady rain
+        //   0.30 .. 0.54 : heavy rainstorm (dense fast streaks + cool overcast tint + windowpane droplets)
+        //   0.54 .. 0.68 : rain tapering off, sky warming
+        //   0.68 .. 1.00 : sunny clearing with warm golden sunbeams + floating dust motes
+        let phase = (time.truncatingRemainder(dividingBy: 48.0)) / 48.0
 
         let rainIntensity: CGFloat
         let sunIntensity: CGFloat
         if phase < 0.30 {
-            rainIntensity = 0.42
+            rainIntensity = 0.55
             sunIntensity = 0.0
-        } else if phase < 0.55 {
-            let t = (phase - 0.30) / 0.25
-            rainIntensity = CGFloat(0.42 + 0.58 * sin(t * .pi))
+        } else if phase < 0.54 {
+            let t = (phase - 0.30) / 0.24
+            rainIntensity = CGFloat(0.55 + 0.45 * sin(t * .pi))
             sunIntensity = 0.0
-        } else if phase < 0.72 {
-            let t = (phase - 0.55) / 0.17
-            rainIntensity = CGFloat(0.42 * (1.0 - t))
-            sunIntensity = CGFloat(0.35 * t)
+        } else if phase < 0.68 {
+            let t = (phase - 0.54) / 0.14
+            rainIntensity = CGFloat(0.55 * (1.0 - t))
+            sunIntensity = CGFloat(0.40 * t)
         } else {
-            let t = (phase - 0.72) / 0.28
+            let t = (phase - 0.68) / 0.32
             rainIntensity = 0.0
-            sunIntensity = CGFloat(0.35 + 0.65 * sin(min(1.0, t * 1.15) * .pi))
+            sunIntensity = CGFloat(0.40 + 0.60 * sin(min(1.0, t * 1.1) * .pi))
         }
 
-        // Window glass area in the cafe background (between left mushroom lamp/wall and right wall)
-        let winRect = CGRect(x: 240, y: 0, width: 1210, height: 320)
+        // Window glass area in the cafe background (between left wall and right wall, above desk)
+        let winRect = CGRect(x: 240, y: 0, width: 1210, height: 325)
         let cs = CGColorSpaceCreateDeviceRGB()
 
         ctx.saveGState()
         ctx.clip(to: winRect)
 
-        // Subtle atmospheric mood wash over the outside greenery
-        if rainIntensity > 0.55 {
-            let coolAlpha = (rainIntensity - 0.55) * 0.28
-            ctx.setFillColor(CGColor(red: 0.08, green: 0.14, blue: 0.22, alpha: coolAlpha))
+        // Subtle atmospheric overcast wash during heavier rain
+        if rainIntensity > 0.35 {
+            let coolAlpha = (rainIntensity - 0.35) * 0.34
+            ctx.setFillColor(CGColor(red: 0.06, green: 0.12, blue: 0.22, alpha: coolAlpha))
             ctx.fill(winRect)
         }
 
-        // Animated diagonal rain streaks scaled by rainIntensity
-        if rainIntensity > 0.04 {
-            let dropCount = Int(18 + rainIntensity * 54)
-            let speed = 340.0 + Double(rainIntensity) * 380.0
+        // Crisp, clearly visible animated diagonal rain streaks scaled by rainIntensity
+        if rainIntensity > 0.05 {
+            let dropCount = Int(38 + rainIntensity * 72)
+            let speed = 420.0 + Double(rainIntensity) * 460.0
             ctx.setLineCap(.round)
             for i in 0..<dropCount {
                 let seed = Double(i) * 1.61803398875
                 let fracX = (seed * 7.31).truncatingRemainder(dividingBy: 1.0)
-                let fracY = ((seed * 3.97) + time * (speed / 420.0) * (0.82 + 0.36 * (seed.truncatingRemainder(dividingBy: 1.0)))).truncatingRemainder(dividingBy: 1.0)
-                let x = winRect.minX + CGFloat(fracX) * (winRect.width + 80) - 20
-                let y = winRect.minY + CGFloat(fracY) * (winRect.height + 60) - 30
-                let len = CGFloat(14.0 + rainIntensity * 22.0) * CGFloat(0.75 + 0.5 * ((seed * 11.3).truncatingRemainder(dividingBy: 1.0)))
-                let dx = -len * 0.20
+                let fracY = ((seed * 3.97) + time * (speed / 360.0) * (0.80 + 0.40 * (seed.truncatingRemainder(dividingBy: 1.0)))).truncatingRemainder(dividingBy: 1.0)
+                let x = winRect.minX + CGFloat(fracX) * (winRect.width + 90) - 20
+                let y = winRect.minY + CGFloat(fracY) * (winRect.height + 70) - 35
+                let len = CGFloat(22.0 + rainIntensity * 34.0) * CGFloat(0.75 + 0.5 * ((seed * 11.3).truncatingRemainder(dividingBy: 1.0)))
+                let dx = -len * 0.22
                 let dy = len
-                let alpha = (0.14 + rainIntensity * 0.26) * CGFloat(0.6 + 0.4 * ((seed * 5.7).truncatingRemainder(dividingBy: 1.0)))
-                ctx.setStrokeColor(CGColor(red: 0.84, green: 0.92, blue: 0.98, alpha: alpha))
-                ctx.setLineWidth(rainIntensity > 0.65 ? 1.4 : 1.0)
+                let alpha = (0.36 + rainIntensity * 0.40) * CGFloat(0.65 + 0.35 * ((seed * 5.7).truncatingRemainder(dividingBy: 1.0)))
+                ctx.setStrokeColor(CGColor(red: 0.90, green: 0.96, blue: 1.0, alpha: alpha))
+                ctx.setLineWidth(rainIntensity > 0.70 ? 2.4 : 1.8)
                 ctx.move(to: CGPoint(x: x, y: y))
                 ctx.addLine(to: CGPoint(x: x + dx, y: y + dy))
                 ctx.strokePath()
             }
+
+            // Soft slowly trickling raindrops on the window glass
+            let beadCount = Int(10 + rainIntensity * 16)
+            for i in 0..<beadCount {
+                let s = Double(i) * 3.14159 + 0.7
+                let bx = winRect.minX + CGFloat((s * 0.43).truncatingRemainder(dividingBy: 1.0)) * winRect.width
+                let by = winRect.minY + CGFloat(((s * 0.29) + time * 0.045).truncatingRemainder(dividingBy: 1.0)) * winRect.height
+                let r = CGFloat(2.0 + (s.truncatingRemainder(dividingBy: 1.8)))
+                ctx.setFillColor(CGColor(red: 0.94, green: 0.98, blue: 1.0, alpha: 0.30 + rainIntensity * 0.28))
+                ctx.fillEllipse(in: CGRect(x: bx - r, y: by - r * 1.4, width: r * 2, height: r * 2.8))
+            }
         }
 
-        // Golden clearing sunlight wash + diagonal volumetric sunbeams
+        // Warm golden clearing sunlight + diagonal volumetric sunbeams
         if sunIntensity > 0.03 {
-            let topGlow = CGColor(red: 1.0, green: 0.88, blue: 0.54, alpha: sunIntensity * 0.26)
-            let botClear = CGColor(red: 1.0, green: 0.82, blue: 0.45, alpha: 0.0)
+            let topGlow = CGColor(red: 1.0, green: 0.90, blue: 0.56, alpha: sunIntensity * 0.36)
+            let botClear = CGColor(red: 1.0, green: 0.84, blue: 0.46, alpha: 0.0)
             if let grad = CGGradient(colorsSpace: cs, colors: [topGlow, botClear] as CFArray, locations: [0.0, 1.0]) {
-                ctx.drawLinearGradient(grad, start: CGPoint(x: winRect.minX + 180, y: 0),
-                                       end: CGPoint(x: winRect.minX + 520, y: winRect.maxY), options: [])
+                ctx.drawLinearGradient(grad, start: CGPoint(x: winRect.minX + 160, y: 0),
+                                       end: CGPoint(x: winRect.minX + 540, y: winRect.maxY), options: [])
             }
 
-            // Soft diagonal volumetric rays
-            let rayXs: [CGFloat] = [340, 560, 820, 1080]
+            // Diagonal volumetric rays streaming through the cafe window
+            let rayXs: [CGFloat] = [310, 540, 800, 1080]
             for (idx, rx) in rayXs.enumerated() {
-                let shimmer = CGFloat(0.75 + 0.25 * sin(time * 0.7 + Double(idx) * 1.4))
-                let rayAlpha = sunIntensity * 0.14 * shimmer
-                let rayW: CGFloat = (idx % 2 == 0) ? 95 : 64
+                let shimmer = CGFloat(0.78 + 0.22 * sin(time * 0.8 + Double(idx) * 1.4))
+                let rayAlpha = sunIntensity * 0.26 * shimmer
+                let rayW: CGFloat = (idx % 2 == 0) ? 115 : 78
                 ctx.saveGState()
                 let path = CGMutablePath()
                 path.move(to: CGPoint(x: rx, y: 0))
                 path.addLine(to: CGPoint(x: rx + rayW, y: 0))
-                path.addLine(to: CGPoint(x: rx + rayW + 170, y: winRect.maxY))
-                path.addLine(to: CGPoint(x: rx + 170, y: winRect.maxY))
+                path.addLine(to: CGPoint(x: rx + rayW + 190, y: winRect.maxY))
+                path.addLine(to: CGPoint(x: rx + 190, y: winRect.maxY))
                 path.closeSubpath()
                 ctx.addPath(path)
                 ctx.clip()
-                let rTop = CGColor(red: 1.0, green: 0.93, blue: 0.68, alpha: rayAlpha)
+                let rTop = CGColor(red: 1.0, green: 0.94, blue: 0.70, alpha: rayAlpha)
                 let rBot = CGColor(red: 1.0, green: 0.86, blue: 0.52, alpha: 0.0)
                 if let rGrad = CGGradient(colorsSpace: cs, colors: [rTop, rBot] as CFArray, locations: [0.0, 1.0]) {
                     ctx.drawLinearGradient(rGrad, start: CGPoint(x: rx, y: 0),
-                                           end: CGPoint(x: rx + 170, y: winRect.maxY), options: [])
+                                           end: CGPoint(x: rx + 190, y: winRect.maxY), options: [])
                 }
                 ctx.restoreGState()
             }
 
-            // Floating sunlit dust motes drifting lazily in the sunbeams
-            for i in 0..<18 {
+            // Floating sunlit dust motes
+            for i in 0..<24 {
                 let s = Double(i) * 2.317
                 let mx = winRect.minX + CGFloat(((s * 0.37) + sin(time * 0.18 + s) * 0.04).truncatingRemainder(dividingBy: 1.0)) * winRect.width
-                let my = winRect.minY + 30 + CGFloat(((s * 0.61) + time * 0.015).truncatingRemainder(dividingBy: 1.0)) * (winRect.height - 50)
-                let tw = CGFloat(0.45 + 0.55 * sin(time * 1.6 + s * 3.0))
-                let rad = CGFloat(1.6 + (s.truncatingRemainder(dividingBy: 2.0)))
-                ctx.setFillColor(CGColor(red: 1.0, green: 0.94, blue: 0.72, alpha: sunIntensity * 0.55 * tw))
+                let my = winRect.minY + 26 + CGFloat(((s * 0.61) + time * 0.018).truncatingRemainder(dividingBy: 1.0)) * (winRect.height - 46)
+                let tw = CGFloat(0.45 + 0.55 * sin(time * 1.8 + s * 3.0))
+                let rad = CGFloat(2.0 + (s.truncatingRemainder(dividingBy: 2.2)))
+                ctx.setFillColor(CGColor(red: 1.0, green: 0.95, blue: 0.74, alpha: sunIntensity * 0.72 * tw))
                 ctx.fillEllipse(in: CGRect(x: mx - rad, y: my - rad, width: rad * 2, height: rad * 2))
             }
         }
@@ -248,39 +259,58 @@ final class KuroCatStageRenderer {
                                           live: NowPlayingTrack?, hasLive: Bool,
                                           cover: CGImage?, isPlaying: Bool,
                                           time: Double, reducedMotion: Bool) {
-        // 1) For Cafe suitcase turntable, display album cover + vintage track sleeve plaque right inside the open wooden lid
+        // 1) For Cafe suitcase turntable, place album cover (left) + title/artist (right) directly on the angled lid surface
+        // Measured lid plane from debug-cafe-lid-grid.png: top edge slopes UP-right (dy/dx ≈ -0.233), left edge leans slightly left (dx/dy ≈ -0.09)
         if theme == .ghibliCafe {
-            let lidInner = CGRect(x: 1682, y: 100, width: 222, height: 140)
-            let coverFrame = CGRect(x: 1736, y: 102, width: 112, height: 104)
+            ctx.saveGState()
+            // Anchor at the inner-left of the open wooden lid (1702, 134) and align to the exact lid perspective
+            ctx.translateBy(x: 1702, y: 134)
+            let lidPersp = CGAffineTransform(a: 0.96, b: -0.228, c: -0.085, d: 0.96, tx: 0, ty: 0)
+            ctx.concatenate(lidPersp)
+
+            // Album sleeve on the left half of the lid (flat against the wood, no floating box)
+            let coverRect = CGRect(x: 4, y: 8, width: 88, height: 88)
             if let img = cover {
                 ctx.saveGState()
-                fillRounded(ctx, coverFrame.offsetBy(dx: 3, dy: 4), radius: 6, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.30))
-                let clipPath = CGPath(roundedRect: coverFrame, cornerWidth: 6, cornerHeight: 6, transform: nil)
+                fillRounded(ctx, coverRect.offsetBy(dx: 2, dy: 3), radius: 5, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.30))
+                let clipPath = CGPath(roundedRect: coverRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
                 ctx.addPath(clipPath)
                 ctx.clip()
-                drawCGImage(ctx, img, in: coverFrame)
+                drawCGImage(ctx, img, in: coverRect)
                 ctx.setFillColor(CGColor(red: 1.0, green: 0.93, blue: 0.78, alpha: 0.08))
-                ctx.fill(coverFrame)
+                ctx.fill(coverRect)
                 ctx.restoreGState()
-                strokeRounded(ctx, coverFrame, radius: 6, color: CGColor(red: 0.96, green: 0.88, blue: 0.72, alpha: 0.58), width: 1.4)
+                strokeRounded(ctx, coverRect, radius: 5, color: CGColor(red: 0.96, green: 0.88, blue: 0.72, alpha: 0.55), width: 1.2)
             }
 
-            // Vintage cream paper / brass label tucked neatly at the bottom of the suitcase lid
-            let plaqueRect = CGRect(x: lidInner.minX + 4, y: 208, width: lidInner.width - 8, height: 42)
-            fillRounded(ctx, plaqueRect, radius: 7, color: CGColor(red: 0.14, green: 0.09, blue: 0.06, alpha: 0.82))
-            strokeRounded(ctx, plaqueRect, radius: 7, color: CGColor(red: 0.96, green: 0.82, blue: 0.54, alpha: 0.48), width: 1.0)
-
+            // Song title & artist painted directly on the wooden lid right next to the cover (zero floating panel!)
+            let tx: CGFloat = 102
+            let maxW: CGFloat = 114
             let titleStr = hasLive ? live!.title : "等待播放…"
             let artistStr = hasLive ? (live!.artist.isEmpty ? live!.album : live!.artist) : "黑胶待机中"
-            let titleF = NSFont.systemFont(ofSize: 13.5, weight: .heavy)
-            let artistF = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-            let maxW = plaqueRect.width - 14
-            Draw.centeredText(ctx, ArknightsMusicRenderer.truncate(titleStr, maxWidth: maxW, font: titleF),
-                              cx: Int(plaqueRect.midX), y: Int(plaqueRect.minY + 4), font: titleF,
-                              color: CGColor(red: 0.99, green: 0.96, blue: 0.90, alpha: 0.98))
-            Draw.centeredText(ctx, ArknightsMusicRenderer.truncate(artistStr, maxWidth: maxW, font: artistF),
-                              cx: Int(plaqueRect.midX), y: Int(plaqueRect.minY + 23), font: artistF,
-                              color: CGColor(red: 0.96, green: 0.82, blue: 0.56, alpha: 0.86))
+
+            let titleF = NSFont.systemFont(ofSize: 16.0, weight: .heavy)
+            let artistF = NSFont.systemFont(ofSize: 12.0, weight: .semibold)
+            let inkShadow = CGColor(red: 0.06, green: 0.03, blue: 0.01, alpha: 0.82)
+
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 3, color: inkShadow)
+            Draw.text(ctx, ArknightsMusicRenderer.truncate(titleStr, maxWidth: maxW, font: titleF),
+                      x: Int(tx), y: 24, font: titleF,
+                      color: CGColor(red: 0.99, green: 0.96, blue: 0.88, alpha: 0.96))
+            Draw.text(ctx, ArknightsMusicRenderer.truncate(artistStr, maxWidth: maxW, font: artistF),
+                      x: Int(tx), y: 48, font: artistF,
+                      color: CGColor(red: 0.96, green: 0.84, blue: 0.58, alpha: 0.90))
+            // Subtle progress hairline etched onto the lid below artist
+            let lineRect = CGRect(x: tx, y: 72, width: maxW - 8, height: 3.5)
+            fillRounded(ctx, lineRect, radius: 1.8, color: CGColor(red: 1.0, green: 0.94, blue: 0.82, alpha: 0.22))
+            if let t = live, hasLive, t.progress > 0.005 {
+                fillRounded(ctx, CGRect(x: lineRect.minX, y: lineRect.minY, width: max(4, lineRect.width * CGFloat(t.progress)), height: 3.5),
+                            radius: 1.8, color: CGColor(red: 0.98, green: 0.82, blue: 0.44, alpha: 0.92))
+            }
+            ctx.restoreGState()
+
+            ctx.restoreGState()
         }
 
         // 2) Spinning elliptical album label + subtle rotating vinyl highlight on the turntable platter
@@ -505,45 +535,47 @@ final class KuroCatStageRenderer {
                 drawCGImage(ctx, cafeImg, in: calRect)
             }
 
-            // 1) Top recessed espresso flip-clock display (`HH:mm`) centered inside the wooden bezel
+            // 1) Top recessed espresso flip-clock display (`HH:mm`) measured from debug-cafe-cal-grid.png (280x340):
+            //    window center = (150/280, 85/340) = (0.536, 0.250), top slope dy/dx = +0.074, vertical sides (c = 0)
             let tf = DateFormatter()
             tf.dateFormat = "HH:mm"
-            let clockCX = calX + calW * 0.555
-            let clockCY = calY + calH * 0.260
+            let clockCX = calX + calW * 0.536
+            let clockCY = calY + calH * 0.250
             ctx.saveGState()
             ctx.translateBy(x: clockCX, y: clockCY)
-            let clockPersp = CGAffineTransform(a: 0.94, b: 0.055, c: -0.02, d: 0.96, tx: 0, ty: 0)
+            let clockPersp = CGAffineTransform(a: 0.96, b: 0.074, c: 0.0, d: 0.96, tx: 0, ty: 0)
             ctx.concatenate(clockPersp)
             Draw.centeredText(ctx, tf.string(from: now), cx: 0, y: -17,
-                              font: .monospacedDigitSystemFont(ofSize: 29.0, weight: .heavy),
+                              font: .monospacedDigitSystemFont(ofSize: 28.0, weight: .heavy),
                               color: CGColor(red: 0.99, green: 0.94, blue: 0.84, alpha: 0.96))
             // Subtle split-flap horizontal seam
             ctx.setFillColor(CGColor(red: 0.06, green: 0.04, blue: 0.03, alpha: 0.55))
-            ctx.fill(CGRect(x: -48, y: 0, width: 96, height: 1.4))
+            ctx.fill(CGRect(x: -44, y: 0, width: 88, height: 1.4))
             ctx.restoreGState()
 
-            // 2) Bottom ivory-cream paper tear-off calendar centered on the tilted paper
-            let pageCX = calX + calW * 0.580
-            let pageCY = calY + calH * 0.675
-            let pageW = calW * 0.52
+            // 2) Bottom ivory-cream paper tear-off calendar measured from debug-cafe-cal-grid.png (280x340):
+            //    paper center = (150/280, 226.5/340) = (0.536, 0.666), top slope b = +0.060, backward tilt shear c = -0.115
+            let pageCX = calX + calW * 0.536
+            let pageCY = calY + calH * 0.666
+            let pageW = calW * 0.46
             ctx.saveGState()
             ctx.translateBy(x: pageCX, y: pageCY)
-            let pagePersp = CGAffineTransform(a: 0.92, b: 0.055, c: -0.04, d: 0.95, tx: 0, ty: 0)
+            let pagePersp = CGAffineTransform(a: 0.95, b: 0.060, c: -0.115, d: 0.95, tx: 0, ty: 0)
             ctx.concatenate(pagePersp)
 
             let espressoInk = CGColor(red: 0.20, green: 0.13, blue: 0.09, alpha: 0.96)
             let terracottaInk = CGColor(red: 0.68, green: 0.24, blue: 0.16, alpha: 0.96)
             let warmMuted = CGColor(red: 0.38, green: 0.29, blue: 0.22, alpha: 0.90)
 
-            Draw.centeredText(ctx, "\(year) · \(month)月", cx: 0, y: -50,
-                              font: .systemFont(ofSize: 12.5, weight: .bold), color: terracottaInk)
-            Draw.centeredText(ctx, "\(day)", cx: 0, y: -38,
-                              font: .monospacedDigitSystemFont(ofSize: 54.0, weight: .black), color: espressoInk)
-            Draw.centeredText(ctx, weekday, cx: 0, y: 22,
-                              font: .systemFont(ofSize: 15.0, weight: .heavy), color: terracottaInk)
-            let lunarFont = NSFont.systemFont(ofSize: 10.5, weight: .bold)
+            Draw.centeredText(ctx, "\(year) · \(month)月", cx: 0, y: -46,
+                              font: .systemFont(ofSize: 12.0, weight: .bold), color: terracottaInk)
+            Draw.centeredText(ctx, "\(day)", cx: 0, y: -34,
+                              font: .monospacedDigitSystemFont(ofSize: 50.0, weight: .black), color: espressoInk)
+            Draw.centeredText(ctx, weekday, cx: 0, y: 20,
+                              font: .systemFont(ofSize: 14.5, weight: .heavy), color: terracottaInk)
+            let lunarFont = NSFont.systemFont(ofSize: 10.0, weight: .bold)
             Draw.centeredText(ctx, ArknightsMusicRenderer.truncate(lunarShort, maxWidth: pageW, font: lunarFont),
-                              cx: 0, y: 42, font: lunarFont, color: warmMuted)
+                              cx: 0, y: 38, font: lunarFont, color: warmMuted)
             ctx.restoreGState()
 
             if snap.needsPermission && !demo {
