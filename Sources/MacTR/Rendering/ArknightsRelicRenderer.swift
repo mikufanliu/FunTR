@@ -134,45 +134,46 @@ final class ArknightsRelicRenderer {
 
     private func drawShowroomBackdrop(_ ctx: CGContext, relic: ArknightsRelicAsset.RelicItem) {
         let fullRect = CGRect(x: 0, y: 0, width: 1920, height: 480)
-        ctx.setFillColor(CGColor(red: 0.024, green: 0.024, blue: 0.028, alpha: 1.0))
+        // Warm charcoal obsidian (lifted slightly from crush-black so dark relics never vanish on USB LCD)
+        ctx.setFillColor(CGColor(red: 0.045, green: 0.044, blue: 0.050, alpha: 1.0))
         ctx.fill(fullRect)
 
         if let tv = ArknightsRelicAsset.topicVisuals[relic.topicId] {
             ctx.saveGState()
-            ctx.setAlpha(0.14)
+            ctx.setAlpha(0.18)
             drawCGImage(ctx, tv.bgImage, in: fullRect)
             ctx.restoreGState()
 
             ctx.saveGState()
-            ctx.setAlpha(0.07)
+            ctx.setAlpha(0.08)
             drawCGImage(ctx, tv.logoImage, in: CGRect(x: 780, y: 78, width: 360, height: 332))
             ctx.restoreGState()
         }
 
-        // Deep obsidian radial vignette spotlight centered on the middle showcase
+        // Gentle theater vignette preserving mid-tone separation on USB LCD
         let cs = CGColorSpaceCreateDeviceRGB()
         if let grad = CGGradient(
             colorsSpace: cs,
             colors: [
-                CGColor(red: 0.02, green: 0.02, blue: 0.024, alpha: 0.12),
-                CGColor(red: 0.014, green: 0.014, blue: 0.018, alpha: 0.78),
-                CGColor(red: 0.008, green: 0.008, blue: 0.010, alpha: 0.96)
+                CGColor(red: 0.04, green: 0.04, blue: 0.048, alpha: 0.08),
+                CGColor(red: 0.028, green: 0.028, blue: 0.034, alpha: 0.62),
+                CGColor(red: 0.020, green: 0.020, blue: 0.024, alpha: 0.86)
             ] as CFArray,
-            locations: [0.0, 0.56, 1.0]
+            locations: [0.0, 0.58, 1.0]
         ) {
             ctx.drawRadialGradient(
                 grad,
                 startCenter: CGPoint(x: 960, y: 250),
-                startRadius: 90,
+                startRadius: 110,
                 endCenter: CGPoint(x: 960, y: 250),
-                endRadius: 1020,
+                endRadius: 1040,
                 options: [.drawsAfterEndLocation]
             )
         }
 
         // Subtle horizontal museum gallery rail line behind the sliding track
         Draw.line(ctx, from: CGPoint(x: 48, y: 258), to: CGPoint(x: 1872, y: 258),
-                  color: CGColor(red: 0.76, green: 0.64, blue: 0.42, alpha: 0.10), width: 1.0)
+                  color: CGColor(red: 0.76, green: 0.64, blue: 0.42, alpha: 0.12), width: 1.0)
     }
 
     // MARK: - 2. Official Showroom Header
@@ -276,21 +277,22 @@ final class ArknightsRelicRenderer {
         let boxSize: CGFloat = 240.0 + focus * 72.0 // scales up to 312×312 at full focus
         let boxRect = CGRect(x: leftX, y: 262.0 - boxSize * 0.5, width: boxSize, height: boxSize)
 
-        // Soft warm spotlight halo behind the oversized bare specimen
+        // Strong, velvety museum backlit diffuser behind the specimen so jet-black/iron relics show crisp silhouettes & details
         let cs = CGColorSpaceCreateDeviceRGB()
         if let spot = CGGradient(
             colorsSpace: cs,
             colors: [
-                CGColor(red: 0.88, green: 0.74, blue: 0.46, alpha: 0.22 * focus),
-                CGColor(red: 0.88, green: 0.74, blue: 0.46, alpha: 0.0)
+                CGColor(red: 0.96, green: 0.93, blue: 0.86, alpha: 0.56 * focus),
+                CGColor(red: 0.82, green: 0.76, blue: 0.64, alpha: 0.28 * focus),
+                CGColor(red: 0.68, green: 0.60, blue: 0.46, alpha: 0.0)
             ] as CFArray,
-            locations: [0.0, 1.0]
+            locations: [0.0, 0.48, 1.0]
         ) {
             ctx.drawRadialGradient(spot,
                                    startCenter: CGPoint(x: boxRect.midX, y: boxRect.midY),
-                                   startRadius: 16,
+                                   startRadius: 24,
                                    endCenter: CGPoint(x: boxRect.midX, y: boxRect.midY),
-                                   endRadius: boxSize * 0.58, options: [])
+                                   endRadius: boxSize * 0.56, options: [])
         }
 
         // Ultra-subtle rotating museum astrolabe ring behind specimen
@@ -315,14 +317,17 @@ final class ArknightsRelicRenderer {
                   font: .monospacedDigitSystemFont(ofSize: 14.0, weight: .medium),
                   color: goldAccent)
 
-        // Oversized 268×268 bare levitating relic specimen — crystal clear from across the desk!
+        // Oversized 268×268 bare levitating relic specimen with subtle warm rim-light shadow for dark-object legibility
         let bobY: CGFloat = reducedMotion ? 0.0 : CGFloat(sin(time * 1.45)) * 4.0
         let iconSide: CGFloat = boxSize * 0.84
+        ctx.saveGState()
+        ctx.setShadow(offset: .zero, blur: 16, color: CGColor(red: 1.0, green: 0.94, blue: 0.80, alpha: 0.28 * focus))
         drawCGImage(ctx, relic.iconImage, in: CGRect(
             x: boxRect.midX - iconSide * 0.5,
             y: boxRect.midY - iconSide * 0.5 + bobY,
             width: iconSide, height: iconSide
         ))
+        ctx.restoreGState()
 
         // Right-side typography block (fades in smoothly when near center)
         if focus > 0.35 {
@@ -384,35 +389,56 @@ final class ArknightsRelicRenderer {
 
     private func drawWingSpecimen(_ ctx: CGContext, relic: ArknightsRelicAsset.RelicItem,
                                   archiveIdx: Int, cx: CGFloat, dist: Double) {
-        let scale = CGFloat(max(0.72, 1.0 - max(0.0, dist - 1.0) * 0.16))
+        let scale = CGFloat(max(0.76, 1.0 - max(0.0, dist - 1.0) * 0.14))
         let cellW: CGFloat = 196.0 * scale
         let cellH: CGFloat = 216.0 * scale
         let rect = CGRect(x: cx - cellW * 0.5, y: 262.0 - cellH * 0.5, width: cellW, height: cellH)
-        let alpha = CGFloat(max(0.24, 0.72 - max(0.0, dist - 1.0) * 0.24))
+        let alpha = CGFloat(max(0.56, 0.88 - max(0.0, dist - 1.0) * 0.22))
 
         ctx.saveGState()
         ctx.setAlpha(alpha)
 
+        // Diffused warm museum backlight inside each wing cell so dark/black relics stay clearly readable
+        let cs = CGColorSpaceCreateDeviceRGB()
+        if let spot = CGGradient(
+            colorsSpace: cs,
+            colors: [
+                CGColor(red: 0.95, green: 0.92, blue: 0.84, alpha: 0.38),
+                CGColor(red: 0.80, green: 0.74, blue: 0.62, alpha: 0.14),
+                CGColor(red: 0.80, green: 0.74, blue: 0.62, alpha: 0.0)
+            ] as CFArray,
+            locations: [0.0, 0.52, 1.0]
+        ) {
+            ctx.drawRadialGradient(spot,
+                                   startCenter: CGPoint(x: rect.midX, y: rect.midY - 6),
+                                   startRadius: 10,
+                                   endCenter: CGPoint(x: rect.midX, y: rect.midY - 6),
+                                   endRadius: cellW * 0.48, options: [])
+        }
+
         // Pure 1px dim corner L-brackets (zero filled card)
         drawCornerBrackets(ctx, rect: rect, arm: 9,
-                           color: CGColor(red: 0.78, green: 0.72, blue: 0.62, alpha: 0.42), width: 1.0)
+                           color: CGColor(red: 0.78, green: 0.72, blue: 0.62, alpha: 0.46), width: 1.0)
 
         let numStr = String(format: "%03d", archiveIdx)
         Draw.text(ctx, numStr, x: Int(rect.minX + 9), y: Int(rect.minY + 7),
                   font: .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular),
-                  color: CGColor(red: 0.64, green: 0.60, blue: 0.54, alpha: 0.62))
+                  color: CGColor(red: 0.70, green: 0.66, blue: 0.60, alpha: 0.74))
 
         let iconSide = cellW * 0.72
+        ctx.saveGState()
+        ctx.setShadow(offset: .zero, blur: 10, color: CGColor(red: 1.0, green: 0.95, blue: 0.84, alpha: 0.20))
         drawCGImage(ctx, relic.iconImage, in: CGRect(
             x: rect.midX - iconSide * 0.5,
             y: rect.midY - iconSide * 0.5 - 6,
             width: iconSide, height: iconSide
         ))
+        ctx.restoreGState()
 
         let nf = serifFont(size: 13.0 * scale, weight: .regular)
         Draw.centeredText(ctx, ArknightsMusicRenderer.truncate(relic.name, maxWidth: cellW - 18, font: nf),
                           cx: Int(rect.midX), y: Int(rect.maxY - 28 * scale), font: nf,
-                          color: CGColor(red: 0.80, green: 0.78, blue: 0.74, alpha: 0.76))
+                          color: CGColor(red: 0.86, green: 0.84, blue: 0.80, alpha: 0.86))
 
         ctx.restoreGState()
     }
